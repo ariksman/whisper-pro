@@ -43,6 +43,7 @@ class RecordingShortcutManager: ObservableObject {
     
     private var engine: WhisperProEngine
     private var recorderUIManager: RecorderUIManager
+    private let meetingRecordingSession: MeetingRecordingSession
     private var recorderPanelShortcutManager: RecorderPanelShortcutManager
     private let modeShortcutManager: ModeShortcutManager
     private let shortcutMonitor = ShortcutMonitor()
@@ -93,7 +94,11 @@ class RecordingShortcutManager: ObservableObject {
         recordingState != .busy
     }
 
-    init(engine: WhisperProEngine, recorderUIManager: RecorderUIManager) {
+    init(
+        engine: WhisperProEngine,
+        recorderUIManager: RecorderUIManager,
+        meetingRecordingSession: MeetingRecordingSession
+    ) {
         ShortcutMigration.migrateLegacyShortcutsIfNeeded()
         ShortcutStore.seedShortcut(.command, for: .primaryRecording, replacingCleared: true)
 
@@ -141,6 +146,7 @@ class RecordingShortcutManager: ObservableObject {
 
         self.engine = engine
         self.recorderUIManager = recorderUIManager
+        self.meetingRecordingSession = meetingRecordingSession
         self.recorderPanelShortcutManager = RecorderPanelShortcutManager(recorderUIManager: recorderUIManager)
         self.shortcutModeHandler = shortcutModeHandler
         self.primaryRecordingShortcutModeSource = primaryRecordingShortcutModeSource
@@ -310,6 +316,8 @@ class RecordingShortcutManager: ObservableObject {
             )
         case .quickAddToDictionary:
             DictionaryQuickAddManager.shared.toggle(modelContainer: engine.modelContext.container)
+        case .toggleMeetingRecording:
+            await meetingRecordingSession.toggle()
         default:
             break
         }

@@ -72,6 +72,7 @@ enum AppTheme {
         static let models = Color(hex: "#A87954")
         static let audio = Color(hex: "#8B8B91")
         static let dictionary = Color(hex: "#4B8AF0")
+        static let meetings = Color(hex: "#C25B7C")
         static let fallback = Color(hex: "#8B8B91")
         static let license = Color(hex: "#54B56A")
     }

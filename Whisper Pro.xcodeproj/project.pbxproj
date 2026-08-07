@@ -14,6 +14,7 @@
 		7F656B3D47ED3B7CCFFB48AC /* Whisper Pro Keyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2FDF21B226214E5ED7F399D0 /* Whisper Pro Keyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		855863D9D1005746EFC37441 /* UserDefaultsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD2DB3B63DFA2BB6FC798708 /* UserDefaultsManager.swift */; };
 		923110D7B9A169EE5F2E9B21 /* SonioxRealtimeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09570739CBF518BD01F09BF6 /* SonioxRealtimeClient.swift */; };
+		B47A9C3E61D82F0574AE90BC /* MeetingNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8E1357A0D4B9F62AC781E30 /* MeetingNote.swift */; };
 		BE2CD4D34E7F1D342054389A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0B7CA4A13C823DFA76D7D4CF /* Foundation.framework */; };
 		D1A1AEE925DE9EDFC2B5415B /* SonioxRealtimeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09570739CBF518BD01F09BF6 /* SonioxRealtimeClient.swift */; };
 		D395DA8D33D6289BF74FEE53 /* LLMkit in Frameworks */ = {isa = PBXBuildFile; productRef = E1DD20E02FA20AEE0020AF3B /* LLMkit */; };
@@ -93,6 +94,7 @@
 
 /* Begin PBXFileReference section */
 		09570739CBF518BD01F09BF6 /* SonioxRealtimeClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "Whisper Pro/Transcription/Streaming/SonioxRealtimeClient.swift"; sourceTree = SOURCE_ROOT; };
+		C8E1357A0D4B9F62AC781E30 /* MeetingNote.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "Whisper Pro/Meetings/MeetingNote.swift"; sourceTree = SOURCE_ROOT; };
 		0B7CA4A13C823DFA76D7D4CF /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		2FDF21B226214E5ED7F399D0 /* Whisper Pro Keyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Whisper Pro Keyboard.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		89570C0E9115FC8D780EEF90 /* Whisper Pro iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Whisper Pro iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -254,6 +256,7 @@
 			isa = PBXGroup;
 			children = (
 				09570739CBF518BD01F09BF6 /* SonioxRealtimeClient.swift */,
+				C8E1357A0D4B9F62AC781E30 /* MeetingNote.swift */,
 				FD2DB3B63DFA2BB6FC798708 /* UserDefaultsManager.swift */,
 			);
 			name = "Shared macOS Sources";
@@ -580,6 +583,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				923110D7B9A169EE5F2E9B21 /* SonioxRealtimeClient.swift in Sources */,
+				B47A9C3E61D82F0574AE90BC /* MeetingNote.swift in Sources */,
 				855863D9D1005746EFC37441 /* UserDefaultsManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

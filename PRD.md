@@ -81,6 +81,30 @@ provider-agnostic transcription, and an output pipeline that produces text ready
 3. The English Coach surfaces observations and phrasing suggestions derived from the
    user's own dictation history.
 
+### 4.6 Record a meeting
+1. Before a call, the user opens **Meetings** and presses "Record meeting" (or uses the
+   menu bar item / the Meeting Notes shortcut). The header switches to a live elapsed
+   timer with a Stop button, and the meeting appears in the list right away.
+2. Whisper Pro records two tracks: the microphone ("Me") and system audio ("Others").
+   If system audio isn't available (macOS below 14.4, or Audio Capture permission not
+   granted), the meeting still records from the microphone alone and the screen says so.
+3. On Stop, the recording is transcribed segment by segment, the two tracks are merged
+   into one timestamped dialogue, and the current AI provider writes structured notes
+   (overview, topics with decisions, action items). The list row shows the live progress.
+4. The user opens the meeting to read the notes as rendered markdown, rename it inline,
+   expand the full Me/Others transcript, copy the notes, regenerate them from the saved
+   transcript, or — if processing failed and the audio was kept — retry.
+5. On iPhone the same flow lives in the container app's **Meetings** tab, with one
+   microphone track and no speaker labels (iOS can't capture other apps' audio) and
+   Groq doing both the transcription and the notes. The record control is pinned above
+   the tab bar and turns into the live timer with a Stop button; without a Groq key the
+   tab points the user at Setup instead. The detail screen adds sharing the notes
+   through the iOS share sheet.
+6. Finished meetings sync between the Mac and the iPhone through the user's own
+   iCloud (CloudKit private database — no third-party backend). Provisioned builds
+   (`make signed`, TestFlight) sync; ad-hoc `make local` builds fall back to a local
+   store automatically and keep working without sync.
+
 ## 5. Feature list and rationale
 
 | Feature | Rationale |
@@ -100,6 +124,7 @@ provider-agnostic transcription, and an output pipeline that produces text ready
 | Dashboard personalization (editable name, cycling avatar color, rotating fun-fact subtitle) | Makes a daily-use screen feel personal instead of static, without adding any real configuration burden. |
 | Soniox balance stat (balance minus tracked spend since the balance was entered, shown in the main stats strip) | Soniox has no balance API, only usage logs; letting the user enter their balance once and tracking spend since then gives a running "money left" estimate instead of surprise depletion. |
 | Transcript history + crash recovery store | Losing a long dictation to a crash is worse than typing it in the first place; recovery removes that risk. |
+| Meeting Notes (dual-track mic + system audio recording, merged Me/Others transcript, AI-written summary with decisions and action items) | Meeting bots require inviting a third party into every call and only work on supported platforms; recording locally covers any call — Zoom, Meet, Teams, a huddle, or a phone on speaker — and nothing leaves the machine except the audio the user's chosen provider already transcribes. |
 | English Coach | Turns the by-product of daily dictation (a large corpus of the user's own speech) into passive language-learning feedback. |
 | Onboarding with permission repair | Accessibility grants silently go stale after every ad-hoc rebuild during development; the repair flow turns a recurring dev annoyance into a one-click fix instead of a support dead end. |
 | Homebrew cask + notarized DMG distribution | Lets the app be installed and updated like any other Mac app, without requiring Xcode or a build step for casual reinstalls. |
@@ -160,7 +185,10 @@ provider-agnostic transcription, and an output pipeline that produces text ready
 - **Auto-update:** Sparkle is integrated (`SUFeedURL` pointing at the repo's
   `appcast.xml`) but currently inert, as noted in section 6.
 - **iOS:** two additional Xcode targets in the same project, "Whisper Pro iOS" (a
-  container app with a single setup screen for the Soniox API key, microphone access,
+  container app with two tabs: **Meetings**, a microphone-only version of Meeting
+  Notes whose store syncs with the Mac over CloudKit when the build is provisioned,
+  and **Setup** for the Soniox API key, the Groq API key that powers meeting
+  transcription and notes, microphone access,
   and enable-the-keyboard instructions) and "Whisper Pro Keyboard" (a custom keyboard
   extension that is dictation-only, no letter keys; live partial transcript is
   inserted and rewritten in place as Soniox refines it). They share code via `Shared

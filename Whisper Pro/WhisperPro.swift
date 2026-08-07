@@ -18,6 +18,7 @@ struct WhisperProApp: App {
     @StateObject private var transcriptionModelManager: TranscriptionModelManager
     @StateObject private var recorderUIManager: RecorderUIManager
     @StateObject private var recordingShortcutManager: RecordingShortcutManager
+    @StateObject private var meetingRecordingSession: MeetingRecordingSession
     @StateObject private var updaterViewModel: UpdaterViewModel
     @StateObject private var menuBarManager: MenuBarManager
     @StateObject private var aiService = AIService()
@@ -53,6 +54,7 @@ struct WhisperProApp: App {
             WordReplacement.self,
             SessionMetric.self,
             CoachNote.self,
+            MeetingNote.self,
             TypedDailyMetric.self,
             ProcessedLog.self,
             TypedPromptSignature.self
@@ -150,8 +152,20 @@ struct WhisperProApp: App {
         _recorderUIManager = StateObject(wrappedValue: recorderUIManager)
         _engine = StateObject(wrappedValue: engine)
 
+        let meetingRecordingSession = MeetingRecordingSession(
+            modelContext: resolvedContainer.mainContext,
+            modelManager: transcriptionModelManager,
+            serviceRegistry: engine.serviceRegistry,
+            aiService: aiService
+        )
+        _meetingRecordingSession = StateObject(wrappedValue: meetingRecordingSession)
+
         // 7. Create other services that depend on engine
-        let recordingShortcutManager = RecordingShortcutManager(engine: engine, recorderUIManager: recorderUIManager)
+        let recordingShortcutManager = RecordingShortcutManager(
+            engine: engine,
+            recorderUIManager: recorderUIManager,
+            meetingRecordingSession: meetingRecordingSession
+        )
         _recordingShortcutManager = StateObject(wrappedValue: recordingShortcutManager)
 
         let menuBarManager = MenuBarManager()
@@ -230,6 +244,7 @@ struct WhisperProApp: App {
         let dictionaryStoreURL = appSupportURL.appendingPathComponent("dictionary.store")
         let statsStoreURL = appSupportURL.appendingPathComponent("stats.store")
         let coachStoreURL = appSupportURL.appendingPathComponent("coach.store")
+        let meetingsStoreURL = appSupportURL.appendingPathComponent("meetings.store")
         // Derived chat-log metrics are safe to rebuild. Keep them in their own v2 store
         // so old experimental/corrupt typed stores never block app launch or dictation.
         let typedStoreURL = appSupportURL.appendingPathComponent("typed-v2.store")
@@ -269,6 +284,20 @@ struct WhisperProApp: App {
             cloudKitDatabase: .none
         )
 
+        let meetingsSchema = Schema([MeetingNote.self])
+        let cloudKitMeetingsConfig = ModelConfiguration(
+            "meetings",
+            schema: meetingsSchema,
+            url: meetingsStoreURL,
+            cloudKitDatabase: .private("iCloud.com.prakashjoshipax.WhisperPro")
+        )
+        let localMeetingsConfig = ModelConfiguration(
+            "meetings",
+            schema: meetingsSchema,
+            url: meetingsStoreURL,
+            cloudKitDatabase: .none
+        )
+
         let typedSchema = Schema([TypedDailyMetric.self, ProcessedLog.self, TypedPromptSignature.self])
         let typedConfig = ModelConfiguration(
             "typed",
@@ -278,10 +307,19 @@ struct WhisperProApp: App {
         )
 
         do {
-            return try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, typedConfig)
-        } catch {
-            logger.error("❌ Failed to create persistent ModelContainer:\n\(Self.fullErrorDescription(error), privacy: .public)")
-            throw error
+            let container = try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, cloudKitMeetingsConfig, typedConfig)
+            logger.info("Meeting notes storage is using CloudKit private database sync.")
+            return container
+        } catch let cloudKitError {
+            logger.warning("CloudKit meeting notes storage is unavailable; retrying with the local store. CloudKit error:\n\(Self.fullErrorDescription(cloudKitError), privacy: .public)")
+            do {
+                let container = try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, localMeetingsConfig, typedConfig)
+                logger.info("Meeting notes storage is using local-only mode.")
+                return container
+            } catch {
+                logger.error("❌ Failed to create persistent ModelContainer with both CloudKit and local meeting storage. Local error:\n\(Self.fullErrorDescription(error), privacy: .public)")
+                throw error
+            }
         }
     }
 
@@ -298,11 +336,14 @@ struct WhisperProApp: App {
         let coachSchema = Schema([CoachNote.self])
         let coachConfig = ModelConfiguration("coach", schema: coachSchema, isStoredInMemoryOnly: true)
 
+        let meetingsSchema = Schema([MeetingNote.self])
+        let meetingsConfig = ModelConfiguration("meetings", schema: meetingsSchema, isStoredInMemoryOnly: true)
+
         let typedSchema = Schema([TypedDailyMetric.self, ProcessedLog.self, TypedPromptSignature.self])
         let typedConfig = ModelConfiguration("typed", schema: typedSchema, isStoredInMemoryOnly: true)
 
         do {
-            return try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, typedConfig)
+            return try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, meetingsConfig, typedConfig)
         } catch {
             logger.error("❌ Failed to create in-memory ModelContainer:\n\(Self.fullErrorDescription(error), privacy: .public)")
             throw error
@@ -322,6 +363,7 @@ struct WhisperProApp: App {
                         .environmentObject(transcriptionModelManager)
                         .environmentObject(recorderUIManager)
                         .environmentObject(recordingShortcutManager)
+                        .environmentObject(meetingRecordingSession)
                         .environmentObject(updaterViewModel)
                         .environmentObject(menuBarManager)
                         .environmentObject(aiService)
@@ -387,6 +429,7 @@ struct WhisperProApp: App {
                 .environmentObject(transcriptionModelManager)
                 .environmentObject(recorderUIManager)
                 .environmentObject(recordingShortcutManager)
+                .environmentObject(meetingRecordingSession)
                 .environmentObject(menuBarManager)
                 .environmentObject(updaterViewModel)
                 .environmentObject(aiService)

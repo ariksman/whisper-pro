@@ -13,6 +13,7 @@ final class CoreAudioRecorder: @unchecked Sendable {
 
     private var audioUnit: AudioUnit?
     private var audioFile: ExtAudioFileRef?
+    private let audioFileLock = NSLock()
 
     private var isRecording = false
     private var isAudioUnitInitialized = false
@@ -167,7 +168,9 @@ final class CoreAudioRecorder: @unchecked Sendable {
             }
         }
 
+        audioFileLock.lock()
         closeOutputFile()
+        audioFileLock.unlock()
         recordingURL = nil
 
         // VPIO keeps the system output device captured (and music ducked) until the
@@ -178,6 +181,24 @@ final class CoreAudioRecorder: @unchecked Sendable {
         }
 
         resetMeters()
+    }
+
+    /// Atomically moves a live recording to a new WAV without restarting AUHAL.
+    /// Meeting recording uses this to preserve continuous capture across segments.
+    func rotateOutputFile(to url: URL) throws {
+        guard isRecording else {
+            throw CoreAudioRecorderError.audioUnitNotInitialized
+        }
+        audioFileLock.lock()
+        defer { audioFileLock.unlock() }
+        closeOutputFile()
+        do {
+            try createOutputFile(at: url)
+            recordingURL = url
+        } catch {
+            recordingURL = nil
+            throw error
+        }
     }
 
     /// Releases the prepared AUHAL and buffers. Use for app shutdown or hard recovery.
@@ -792,8 +813,6 @@ final class CoreAudioRecorder: @unchecked Sendable {
     }
 
     private func convertAndWriteToFile(inputBuffer: inout AudioBufferList, frameCount: UInt32) {
-        guard let file = audioFile else { return }
-
         let inputChannels = captureChannels
         let inputSampleRate = deviceFormat.mSampleRate
         let outputSampleRate = outputFormat.mSampleRate
@@ -862,7 +881,14 @@ final class CoreAudioRecorder: @unchecked Sendable {
             )
         )
 
-        let writeStatus = ExtAudioFileWrite(file, outputFrameCount, &outputBufferList)
+        audioFileLock.lock()
+        let writeStatus: OSStatus
+        if let file = audioFile {
+            writeStatus = ExtAudioFileWrite(file, outputFrameCount, &outputBufferList)
+        } else {
+            writeStatus = noErr
+        }
+        audioFileLock.unlock()
         if writeStatus != noErr {
             logger.error("🎙️ ExtAudioFileWrite failed with status: \(writeStatus, privacy: .public)")
         }

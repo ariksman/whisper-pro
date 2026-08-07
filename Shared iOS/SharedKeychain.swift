@@ -5,6 +5,7 @@ import Security
 /// Deliberately separate from the macOS KeychainService so the Mac app is untouched.
 enum SharedKeychain {
     static let sonioxKey = "sonioxAPIKey"
+    static let groqKey = "groqAPIKey"
 
     private static let service = "com.prakashjoshipax.WhisperPro"
     private static let accessGroup = "A6D3VFTJYT.com.prakashjoshipax.WhisperPro.shared"

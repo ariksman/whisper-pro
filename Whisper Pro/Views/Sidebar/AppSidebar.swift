@@ -103,6 +103,7 @@ private extension ViewType {
         .dashboard,
         .stats,
         .history,
+        .meetings,
         .dictionary,
         .englishCoach,
         .models,
@@ -127,6 +128,7 @@ private extension ViewType {
         case .stats: return "chart.bar.xaxis"
         case .englishCoach: return "graduationcap.fill"
         case .history: return "doc.text.fill"
+        case .meetings: return "person.2.wave.2.fill"
         case .models: return "cpu"
         case .audio: return "mic.fill"
         case .dictionary: return "text.book.closed.fill"
@@ -151,6 +153,8 @@ private extension ViewType {
             return .init(background: AppTheme.Sidebar.dictionary)
         case .history:
             return .init(background: AppTheme.Sidebar.audio)
+        case .meetings:
+            return .init(background: AppTheme.Sidebar.meetings)
         case .settings:
             return .init(background: AppTheme.Sidebar.fallback)
         case .license:

@@ -69,6 +69,7 @@ class AudioCleanupManager {
                 for transcription in transcriptions {
                     if let urlString = transcription.audioFileURL,
                        let url = URL(string: urlString),
+                       !Self.isMeetingAudio(url),
                        FileManager.default.fileExists(atPath: url.path) {
                         if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                            let fileSize = attributes[.size] as? Int64 {
@@ -118,6 +119,7 @@ class AudioCleanupManager {
                 for transcription in transcriptions {
                     if let urlString = transcription.audioFileURL,
                        let url = URL(string: urlString),
+                       !Self.isMeetingAudio(url),
                        FileManager.default.fileExists(atPath: url.path) {
                         do {
                             try FileManager.default.removeItem(at: url)
@@ -154,6 +156,7 @@ class AudioCleanupManager {
                 for transcription in transcriptions {
                     if let urlString = transcription.audioFileURL,
                        let url = URL(string: urlString),
+                       !Self.isMeetingAudio(url),
                        FileManager.default.fileExists(atPath: url.path) {
                         do {
                             try FileManager.default.removeItem(at: url)
@@ -183,4 +186,15 @@ class AudioCleanupManager {
         byteCountFormatter.countStyle = .file
         return byteCountFormatter.string(fromByteCount: size)
     }
-} 
+
+    private static func isMeetingAudio(_ url: URL) -> Bool {
+        let meetingsDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("com.prakashjoshipax.WhisperPro", isDirectory: true)
+            .appendingPathComponent("Recordings", isDirectory: true)
+            .appendingPathComponent("Meetings", isDirectory: true)
+            .standardizedFileURL
+        let candidate = url.standardizedFileURL.path
+        let prefix = meetingsDirectory.path.hasSuffix("/") ? meetingsDirectory.path : meetingsDirectory.path + "/"
+        return candidate == meetingsDirectory.path || candidate.hasPrefix(prefix)
+    }
+}
