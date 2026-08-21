@@ -286,24 +286,27 @@ struct WhisperProApp: App {
 
         let meetingsSchema = Schema([MeetingNote.self])
         let meetingStoreMode = MeetingStoreModePolicy.currentMode()
-        let meetingsConfig: ModelConfiguration
-        switch meetingStoreMode {
-        case .local:
-            meetingsConfig = ModelConfiguration(
-                "meetings",
-                schema: meetingsSchema,
-                url: meetingsStoreURL,
-                cloudKitDatabase: .none
-            )
-            logger.info("Meeting notes storage is using local-only mode.")
-        case .cloudKit(let containerIdentifier):
-            meetingsConfig = ModelConfiguration(
-                "meetings",
-                schema: meetingsSchema,
-                url: meetingsStoreURL,
-                cloudKitDatabase: .private(containerIdentifier)
-            )
-            logger.info("Meeting notes storage is using CloudKit private database sync.")
+        // The factory builds ONLY the configuration matching the mode it is
+        // handed, so a CloudKit ModelConfiguration is never even constructed
+        // unless CloudKit is actually being attempted (unentitled/XCTest/
+        // simulator processes stay on the local path end to end).
+        func makeMeetingsConfig(for mode: MeetingStoreMode) -> ModelConfiguration {
+            switch mode {
+            case .local:
+                return ModelConfiguration(
+                    "meetings",
+                    schema: meetingsSchema,
+                    url: meetingsStoreURL,
+                    cloudKitDatabase: .none
+                )
+            case .cloudKit(let containerIdentifier):
+                return ModelConfiguration(
+                    "meetings",
+                    schema: meetingsSchema,
+                    url: meetingsStoreURL,
+                    cloudKitDatabase: .private(containerIdentifier)
+                )
+            }
         }
 
         let typedSchema = Schema([TypedDailyMetric.self, ProcessedLog.self, TypedPromptSignature.self])
@@ -314,15 +317,36 @@ struct WhisperProApp: App {
             cloudKitDatabase: .none
         )
 
-        return try ModelContainer(
-            for: schema,
-            configurations: transcriptConfig,
-            dictionaryConfig,
-            statsConfig,
-            coachConfig,
-            meetingsConfig,
-            typedConfig
+        // Attempt CloudKit first when entitled; a synchronous construction
+        // failure falls back to the local persistent store exactly once
+        // (resolveStore) instead of escalating to the outer in-memory
+        // fallback for every store.
+        let (resolvedMode, resolvedContainer, fallbackError) = try MeetingStoreModePolicy.resolveStore(
+            selectedMode: meetingStoreMode,
+            factory: { mode -> ModelContainer in
+                let meetingsConfig = makeMeetingsConfig(for: mode)
+                return try ModelContainer(
+                    for: schema,
+                    configurations: transcriptConfig,
+                    dictionaryConfig,
+                    statsConfig,
+                    coachConfig,
+                    meetingsConfig,
+                    typedConfig
+                )
+            }
         )
+        if let fallbackError {
+            logger.warning("CloudKit meeting notes storage is unavailable; using the local store. CloudKit error:\n\(Self.fullErrorDescription(fallbackError), privacy: .public)")
+        }
+        switch resolvedMode {
+        case .local:
+            logger.info("Meeting notes storage is using local-only mode.")
+        case .cloudKit(let cloudContainerIdentifier):
+            logger.info("Meeting notes storage is using CloudKit private database sync (\(cloudContainerIdentifier, privacy: .public)).")
+        }
+
+        return resolvedContainer
     }
 
     private static func createInMemoryContainer(schema: Schema, logger: Logger) throws -> ModelContainer {

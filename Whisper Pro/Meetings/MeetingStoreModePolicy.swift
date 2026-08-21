@@ -81,6 +81,44 @@ struct MeetingStoreModePolicy {
             || environment["DYLD_INSERT_LIBRARIES"]?.contains("XCTest") == true
     }
 
+    /// Resolves the selected store mode through a construction factory. The
+    /// factory receives the mode to construct FOR and is responsible for
+    /// building the matching ModelConfiguration(s) and ModelContainer — so a
+    /// CloudKit configuration is never even constructed unless `.cloudKit` is
+    /// being attempted.
+    ///
+    /// Fallback contract (restored regression cover): `.local` constructs local
+    /// only and never attempts CloudKit. `.cloudKit` is attempted exactly once;
+    /// a *synchronous* thrown error falls back to the local persistent store
+    /// exactly once, so a transient CloudKit construction failure degrades to
+    /// local storage instead of in-memory-for-everything (macOS) or a crash
+    /// (iOS). If the local fallback also throws, the LOCAL error propagates.
+    ///
+    /// Returns the mode that actually constructed, the factory's artifact (the
+    /// container), and the CloudKit error that triggered the fallback (nil
+    /// unless `.cloudKit` fell back to `.local`) so callers can warn with
+    /// diagnostics.
+    static func resolveStore<T>(
+        selectedMode: MeetingStoreMode,
+        factory: (MeetingStoreMode) throws -> T
+    ) throws -> (mode: MeetingStoreMode, artifact: T, fallbackError: (any Error)?) {
+        switch selectedMode {
+        case .local:
+            let artifact = try factory(.local)
+            return (.local, artifact, nil)
+        case .cloudKit:
+            do {
+                let artifact = try factory(selectedMode)
+                return (selectedMode, artifact, nil)
+            } catch {
+                // One synchronous retry with the persistent local store — never
+                // a second CloudKit attempt.
+                let artifact = try factory(.local)
+                return (.local, artifact, error)
+            }
+        }
+    }
+
     #if os(macOS)
     /// Reads one entitlement of the running process via public Security APIs.
     /// Returns nil when absent — including ad-hoc signatures, which carry no
