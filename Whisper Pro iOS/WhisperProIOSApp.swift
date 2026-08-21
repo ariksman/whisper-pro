@@ -17,28 +17,28 @@ struct WhisperProIOSApp: App {
         do {
             try FileManager.default.createDirectory(at: appSupport, withIntermediateDirectories: true)
             let storeURL = appSupport.appendingPathComponent("meetings.store")
-            let cloudKitConfiguration = ModelConfiguration(
-                "meetings",
-                schema: schema,
-                url: storeURL,
-                cloudKitDatabase: .private("iCloud.com.prakashjoshipax.WhisperPro")
-            )
-            let localConfiguration = ModelConfiguration(
-                "meetings",
-                schema: schema,
-                url: storeURL,
-                cloudKitDatabase: .none
-            )
-
-            let container: ModelContainer
-            do {
-                container = try ModelContainer(for: schema, configurations: cloudKitConfiguration)
-                logger.info("Meeting notes storage is using CloudKit private database sync.")
-            } catch let cloudKitError {
-                logger.warning("CloudKit meeting notes storage is unavailable; retrying with the local store: \(cloudKitError.localizedDescription, privacy: .public)")
-                container = try ModelContainer(for: schema, configurations: localConfiguration)
+            let meetingStoreMode = MeetingStoreModePolicy.currentMode()
+            let configuration: ModelConfiguration
+            switch meetingStoreMode {
+            case .local:
+                configuration = ModelConfiguration(
+                    "meetings",
+                    schema: schema,
+                    url: storeURL,
+                    cloudKitDatabase: .none
+                )
                 logger.info("Meeting notes storage is using local-only mode.")
+            case .cloudKit(let containerIdentifier):
+                configuration = ModelConfiguration(
+                    "meetings",
+                    schema: schema,
+                    url: storeURL,
+                    cloudKitDatabase: .private(containerIdentifier)
+                )
+                logger.info("Meeting notes storage is using CloudKit private database sync.")
             }
+
+            let container = try ModelContainer(for: schema, configurations: configuration)
 
             self.container = container
             _meetingSession = StateObject(wrappedValue: IOSMeetingSession(modelContext: container.mainContext))

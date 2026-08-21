@@ -285,18 +285,26 @@ struct WhisperProApp: App {
         )
 
         let meetingsSchema = Schema([MeetingNote.self])
-        let cloudKitMeetingsConfig = ModelConfiguration(
-            "meetings",
-            schema: meetingsSchema,
-            url: meetingsStoreURL,
-            cloudKitDatabase: .private("iCloud.com.prakashjoshipax.WhisperPro")
-        )
-        let localMeetingsConfig = ModelConfiguration(
-            "meetings",
-            schema: meetingsSchema,
-            url: meetingsStoreURL,
-            cloudKitDatabase: .none
-        )
+        let meetingStoreMode = MeetingStoreModePolicy.currentMode()
+        let meetingsConfig: ModelConfiguration
+        switch meetingStoreMode {
+        case .local:
+            meetingsConfig = ModelConfiguration(
+                "meetings",
+                schema: meetingsSchema,
+                url: meetingsStoreURL,
+                cloudKitDatabase: .none
+            )
+            logger.info("Meeting notes storage is using local-only mode.")
+        case .cloudKit(let containerIdentifier):
+            meetingsConfig = ModelConfiguration(
+                "meetings",
+                schema: meetingsSchema,
+                url: meetingsStoreURL,
+                cloudKitDatabase: .private(containerIdentifier)
+            )
+            logger.info("Meeting notes storage is using CloudKit private database sync.")
+        }
 
         let typedSchema = Schema([TypedDailyMetric.self, ProcessedLog.self, TypedPromptSignature.self])
         let typedConfig = ModelConfiguration(
@@ -306,21 +314,15 @@ struct WhisperProApp: App {
             cloudKitDatabase: .none
         )
 
-        do {
-            let container = try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, cloudKitMeetingsConfig, typedConfig)
-            logger.info("Meeting notes storage is using CloudKit private database sync.")
-            return container
-        } catch let cloudKitError {
-            logger.warning("CloudKit meeting notes storage is unavailable; retrying with the local store. CloudKit error:\n\(Self.fullErrorDescription(cloudKitError), privacy: .public)")
-            do {
-                let container = try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, localMeetingsConfig, typedConfig)
-                logger.info("Meeting notes storage is using local-only mode.")
-                return container
-            } catch {
-                logger.error("❌ Failed to create persistent ModelContainer with both CloudKit and local meeting storage. Local error:\n\(Self.fullErrorDescription(error), privacy: .public)")
-                throw error
-            }
-        }
+        return try ModelContainer(
+            for: schema,
+            configurations: transcriptConfig,
+            dictionaryConfig,
+            statsConfig,
+            coachConfig,
+            meetingsConfig,
+            typedConfig
+        )
     }
 
     private static func createInMemoryContainer(schema: Schema, logger: Logger) throws -> ModelContainer {
