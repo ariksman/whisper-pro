@@ -65,7 +65,7 @@ struct MeetingTranscriber {
         for utterance in sorted {
             if var previous = result.last,
                previous.speaker == utterance.speaker,
-               utterance.start - previous.end < 1 {
+               utterance.start - previous.end <= 1 {
                 previous.end = max(previous.end, utterance.end)
                 previous.text += " " + utterance.text
                 result[result.count - 1] = previous

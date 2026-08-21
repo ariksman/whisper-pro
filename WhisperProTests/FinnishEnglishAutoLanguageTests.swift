@@ -13,20 +13,24 @@ struct FinnishEnglishAutoLanguageTests {
     /// A prompt written in one language biases whisper_full's language detection toward
     /// that language. With SelectedLanguage = auto (Antti's default) the prompt sent to
     /// Whisper MUST be empty so detection stays free.
+    /// UserDefaults-mutating tests are isolated: prior value saved, key removed,
+    /// restored afterwards, and serialized via UserDefaultsIsolation's global lock.
     @Test @MainActor func autoSelectedLanguageYieldsEmptyTranscriptionPrompt() {
-        UserDefaults.standard.set("auto", forKey: "SelectedLanguage")
-        let prompt = WhisperPrompt()
-        prompt.updateTranscriptionPrompt()
-        #expect(prompt.transcriptionPrompt == "")
-        #expect(UserDefaults.standard.string(forKey: "TranscriptionPrompt") == "")
+        UserDefaultsIsolation.withIsolatedDefaults(["SelectedLanguage": "auto"]) {
+            let prompt = WhisperPrompt()
+            prompt.updateTranscriptionPrompt()
+            #expect(prompt.transcriptionPrompt == "")
+            #expect(UserDefaults.standard.string(forKey: "TranscriptionPrompt") == "")
+        }
     }
 
     /// Same contract when the key is unset entirely (nil behaves as auto).
     @Test @MainActor func unsetSelectedLanguageYieldsEmptyTranscriptionPrompt() {
-        UserDefaults.standard.removeObject(forKey: "SelectedLanguage")
-        let prompt = WhisperPrompt()
-        prompt.updateTranscriptionPrompt()
-        #expect(prompt.transcriptionPrompt == "")
+        UserDefaultsIsolation.withIsolatedDefaults(["SelectedLanguage": nil]) {
+            let prompt = WhisperPrompt()
+            prompt.updateTranscriptionPrompt()
+            #expect(prompt.transcriptionPrompt == "")
+        }
     }
 
     // MARK: - WhisperPrompt: Finnish has a real priming sample
@@ -41,11 +45,12 @@ struct FinnishEnglishAutoLanguageTests {
 
     /// A concretely pinned language still gets its priming sample (only auto is empty).
     @Test @MainActor func pinnedFinnishKeepsItsPrompt() {
-        UserDefaults.standard.set("fi", forKey: "SelectedLanguage")
-        let prompt = WhisperPrompt()
-        prompt.updateTranscriptionPrompt()
-        #expect(prompt.transcriptionPrompt == prompt.getLanguagePrompt(for: "fi"))
-        #expect(!prompt.transcriptionPrompt.isEmpty)
+        UserDefaultsIsolation.withIsolatedDefaults(["SelectedLanguage": "fi"]) {
+            let prompt = WhisperPrompt()
+            prompt.updateTranscriptionPrompt()
+            #expect(prompt.transcriptionPrompt == prompt.getLanguagePrompt(for: "fi"))
+            #expect(!prompt.transcriptionPrompt.isEmpty)
+        }
     }
 
     /// Custom per-language prompts win over the built-in table, including Finnish.
@@ -53,9 +58,10 @@ struct FinnishEnglishAutoLanguageTests {
         let prompt = WhisperPrompt()
         defer { prompt.setCustomPrompt("", for: "fi") }
         prompt.setCustomPrompt("Suomi-testi", for: "fi")
-        UserDefaults.standard.set("fi", forKey: "SelectedLanguage")
-        prompt.updateTranscriptionPrompt()
-        #expect(prompt.transcriptionPrompt == "Suomi-testi")
+        UserDefaultsIsolation.withIsolatedDefaults(["SelectedLanguage": "fi"]) {
+            prompt.updateTranscriptionPrompt()
+            #expect(prompt.transcriptionPrompt == "Suomi-testi")
+        }
     }
 
     // MARK: - Language support tables
@@ -125,8 +131,8 @@ struct FinnishEnglishAutoLanguageTests {
         let merged = MeetingTranscriber.merge([
             utterance(.others, 10, 12, "Hei"),
             utterance(.me, 0, 2, "Moi"),
-            utterance(.me, 3, 4, "kuuletko"),
-            utterance(.others, 13, 15, "morjesta"),
+            utterance(.me, 3.5, 4, "kuuletko"),
+            utterance(.others, 13.5, 15, "morjesta"),
         ])
         #expect(merged.map(\.text) == ["Moi", "kuuletko", "Hei", "morjesta"])
         #expect(merged.map(\.speaker) == [.me, .me, .others, .others])
@@ -138,12 +144,34 @@ struct FinnishEnglishAutoLanguageTests {
         let merged = MeetingTranscriber.merge([
             utterance(.me, 100, 105, "That works"),
             utterance(.others, 200, 210, "Selkeä."),
-            utterance(.me, 106, 110, "let's go"),
+            utterance(.me, 105.5, 110, "let's go"),
         ])
-        // me@100-105 and me@106-110 are within 1s -> joined; others stays separate.
+        // me@100-105 and me@105.5-110 (gap 0.5s <= 1) -> joined; others stays separate.
         #expect(merged.count == 2)
         #expect(merged[0].text == "That works let's go")
         #expect(merged[1].text == "Selkeä.")
+    }
+
+    /// A gap of exactly 1 second is the documented merge boundary: it fuses, and
+    /// anything beyond 1 second stays a separate turn.
+    @Test func mergeJoinsSegmentsSeparatedByExactlyOneSecondButNotMore() {
+        let exactlyOneSecond = MeetingTranscriber.merge([
+            utterance(.me, 100, 105, "That works"),
+            utterance(.others, 200, 210, "Selkeä."),
+            utterance(.me, 106, 110, "let's go"),
+        ])
+        // me@100-105 and me@106-110: gap exactly 1s -> joined; others stays separate.
+        #expect(exactlyOneSecond.count == 2)
+        #expect(exactlyOneSecond[0].text == "That works let's go")
+        #expect(exactlyOneSecond[1].text == "Selkeä.")
+
+        let justOverOneSecond = MeetingTranscriber.merge([
+            utterance(.me, 100, 105, "That works"),
+            utterance(.others, 200, 210, "Selkeä."),
+            utterance(.me, 106.01, 110, "let's go"),
+        ])
+        // Gap 1.01s > 1 -> stays a separate utterance.
+        #expect(justOverOneSecond.count == 3)
     }
 
     /// Empty input and far-apart segments pass through unchanged.

@@ -14,9 +14,14 @@ struct WhisperProTests {
     /// A concrete default here pins every recording to one language and makes the
     /// Languages chips in Settings do nothing, which is how Czech kept getting
     /// transcribed as English.
-    @Test func selectedLanguageDefaultsToAuto() async throws {
-        AppDefaults.registerDefaults()
-        #expect(UserDefaults.standard.string(forKey: "SelectedLanguage") == "auto")
+    /// Isolated: sibling suites mutate SelectedLanguage in parallel; the prior
+    /// value is saved, the key removed so register(defaults:) is observable,
+    /// and everything restored afterwards.
+    @Test @MainActor func selectedLanguageDefaultsToAuto() async throws {
+        UserDefaultsIsolation.withIsolatedDefaults(["SelectedLanguage": nil]) {
+            AppDefaults.registerDefaults()
+            #expect(UserDefaults.standard.string(forKey: "SelectedLanguage") == "auto")
+        }
     }
 
     @Test func dashboardHeroVariantsAreNumberedWithoutGaps() async throws {
