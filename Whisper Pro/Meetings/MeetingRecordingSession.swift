@@ -27,6 +27,12 @@ final class MeetingRecordingSession: ObservableObject {
     private let micRecorder = CoreAudioRecorder()
     private let logger = Logger(subsystem: "com.prakashjoshipax.whisperpro", category: "MeetingRecordingSession")
 
+    /// Mic arbitration hook (see RecordingModeStartPolicy): reports whether the
+    /// dictation recorder owns the microphone right now (starting/recording/
+    /// processing). Injected after init by the composition root; nil means
+    /// dictation is assumed idle.
+    var dictationActivityProvider: (@MainActor () -> Bool)?
+
     private var systemRecorder: Any?
     private var isSystemAudioActive = false
     private var audioDirectory: URL?
@@ -49,6 +55,13 @@ final class MeetingRecordingSession: ObservableObject {
         self.summaryService = MeetingSummaryService(aiService: aiService)
     }
 
+    /// True while this session holds the microphone for a meeting — recording,
+    /// or post-processing after a stop (the audio files are still being
+    /// transcribed). Dictation start-gating consults this.
+    var isMeetingBusyForStartGate: Bool {
+        isRecording || status == .transcribing || status == .summarizing
+    }
+
     func toggle() async {
         if isRecording { await stop() } else { await start() }
     }
@@ -58,6 +71,19 @@ final class MeetingRecordingSession: ObservableObject {
         // still transcribing/summarizing — starting then would let the old stop()
         // delete the new meeting's audio directory.
         guard !isRecording, status != .transcribing, status != .summarizing else { return }
+        // Strict mic mutual exclusion (see RecordingModeStartPolicy): while
+        // dictation is active, refuse — never auto-stop it; its own stop
+        // shortcut stays usable.
+        let dictationBusy = dictationActivityProvider?() ?? false
+        if case .refusedOtherModeActive = RecordingModeStartPolicy.decideStart(
+            for: .meeting,
+            isDictationActive: dictationBusy,
+            isMeetingActive: isRecording
+        ) {
+            errorMessage = String(localized: "Stop dictation before starting a meeting recording")
+            logger.notice("Meeting start refused: dictation is active")
+            return
+        }
         resetRuntimeState()
 
         let context = Self.captureWindowContext()

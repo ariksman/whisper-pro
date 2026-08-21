@@ -23,12 +23,21 @@ final class IOSMeetingRecorder {
     private static let samplesPerSegment = 10 * 60 * 16_000
     private let engine = AVAudioEngine()
     private let writerQueue = DispatchQueue(label: "com.prakashjoshipax.WhisperPro.meeting-wav-writer")
-    private var converter: PCM16Converter?
+    private var pipeline: InputPipeline?
     private var writer: SegmentedWAVWriter?
     private var observers: [NSObjectProtocol] = []
     private var tapInstalled = false
     private(set) var isRecording = false
     var onError: ((Error) -> Void)?
+
+    /// The converter is bound to the input format it was built for, so the pair
+    /// travels together: a route change that changes the hardware format needs a
+    /// NEW converter, not just a new tap, or the WAV would fill with resampled
+    /// garbage frames.
+    private struct InputPipeline {
+        let format: AVAudioFormat
+        let converter: PCM16Converter
+    }
 
     static func requestPermission() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -54,16 +63,9 @@ final class IOSMeetingRecorder {
             guard let converter = PCM16Converter(inputFormat: format) else {
                 throw RecorderError.converterUnavailable
             }
-            self.converter = converter
+            self.pipeline = InputPipeline(format: format, converter: converter)
             writer = try SegmentedWAVWriter(directory: directory, samplesPerSegment: Self.samplesPerSegment)
-            input.installTap(onBus: 0, bufferSize: 1600, format: format) { [weak self] buffer, _ in
-                guard let self, let data = self.converter?.convert(buffer), !data.isEmpty else { return }
-                self.writerQueue.async { [weak self] in
-                    do { try self?.writer?.append(data) }
-                    catch { self?.report(error) }
-                }
-            }
-            tapInstalled = true
+            installTap()
             installObservers()
             engine.prepare()
             try engine.start()
@@ -74,23 +76,62 @@ final class IOSMeetingRecorder {
         }
     }
 
+    /// Stops capture and finalizes every WAV segment header. Awaitable: suspends
+    /// until the writer queue has closed all mic-*.wav files with their final
+    /// RIFF headers, so callers (transcription) can never observe an unclosed
+    /// segment. Safe to call from the main thread — it never blocks on the
+    /// writer queue; the continuation resumes from the queue instead.
+    func finishRecording() async {
+        guard beginStop() else { return }
+        await withCheckedContinuation { continuation in
+            finishOnWriterQueue(continuation: continuation)
+        }
+    }
+
+    /// Fire-and-forget teardown for synchronous error paths (start() cleanup),
+    /// which cannot await. Finalization still happens on the writer queue.
     func stop() {
-        guard isRecording || writer != nil else { return }
+        guard beginStop() else { return }
+        finishOnWriterQueue(continuation: nil)
+    }
+
+    /// Tears down the tap/engine. Returns false when there is nothing to tear
+    /// down (already stopped and no writer pending).
+    private func beginStop() -> Bool {
+        guard isRecording || writer != nil else { return false }
         isRecording = false
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
         }
         engine.stop()
-        // Async, not sync: this can run on the main thread while the writer queue is
-        // finishing a large append; a synchronous wait from here could deadlock.
+        return true
+    }
+
+    private func finishOnWriterQueue(continuation: CheckedContinuation<Void, Never>?) {
         writerQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                continuation?.resume()
+                return
+            }
             do { try self.writer?.finish() }
             catch { self.report(error) }
             self.writer = nil
             self.cleanupAfterStop()
+            continuation?.resume()
         }
+    }
+
+    private func installTap() {
+        guard let format = pipeline?.format else { return }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1600, format: format) { [weak self] buffer, _ in
+            guard let self, let data = self.pipeline?.converter.convert(buffer), !data.isEmpty else { return }
+            self.writerQueue.async { [weak self] in
+                do { try self?.writer?.append(data) }
+                catch { self?.report(error) }
+            }
+        }
+        tapInstalled = true
     }
 
     private func installObservers() {
@@ -126,18 +167,30 @@ final class IOSMeetingRecorder {
     }
 
     private func handleRouteChange() {
-        guard isRecording, !engine.isRunning else { return }
+        guard isRecording else { return }
         do {
             try AVAudioSession.sharedInstance().setActive(true)
             // A route change can invalidate the tap's input format (e.g. Bluetooth
-            // headphones disconnect); rebuilding the converter for the new format
-            // keeps the WAV at a consistent 16 kHz instead of writing garbage frames.
+            // headphones disconnect). Rebuild converter AND tap for the new format —
+            // not just the converter — so the tap renders into the format the new
+            // converter expects and the WAV stays a consistent 16 kHz. Remove the
+            // old tap first; installing over an existing bus-0 tap is undefined.
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
-            if format.sampleRate > 0, format.channelCount > 0 {
-                converter = PCM16Converter(inputFormat: format) ?? converter
+            if tapInstalled {
+                input.removeTap(onBus: 0)
+                tapInstalled = false
             }
-            try engine.start()
+            guard format.sampleRate > 0, format.channelCount > 0,
+                  let rebuilt = PCM16Converter(inputFormat: format) else {
+                throw RecorderError.converterUnavailable
+            }
+            pipeline = InputPipeline(format: format, converter: rebuilt)
+            installTap()
+            if !engine.isRunning {
+                engine.prepare()
+                try engine.start()
+            }
         } catch {
             report(RecorderError.recordingFailed("audio route changed and recording could not resume: \(error.localizedDescription)"))
         }
@@ -150,7 +203,7 @@ final class IOSMeetingRecorder {
     private func cleanupAfterStop() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
-        converter = nil
+        pipeline = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 }

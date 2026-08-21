@@ -160,6 +160,17 @@ struct WhisperProApp: App {
         )
         _meetingRecordingSession = StateObject(wrappedValue: meetingRecordingSession)
 
+        // Strict mic mutual exclusion between dictation and meeting recording
+        // (see RecordingModeStartPolicy): starts are REFUSED while the other
+        // mode is busy; neither mode ever auto-stops the other.
+        recorderUIManager.meetingSessionProvider = { [weak meetingRecordingSession] in
+            meetingRecordingSession
+        }
+        meetingRecordingSession.dictationActivityProvider = { [weak engine] in
+            guard let engine else { return false }
+            return engine.recordingState != .idle
+        }
+
         // 7. Create other services that depend on engine
         let recordingShortcutManager = RecordingShortcutManager(
             engine: engine,

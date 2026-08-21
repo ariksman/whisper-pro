@@ -72,6 +72,9 @@ final class IOSMeetingSession: ObservableObject {
         guard isRecording, let note = activeNote, let directory = audioDirectory else { return }
         finishRecordingState()
         note.duration = Date().timeIntervalSince(startedAt ?? Date())
+        // The recorder finalizes WAV segment headers asynchronously; awaiting it
+        // guarantees transcription below never reads an unclosed mic-*.wav.
+        await recorder.finishRecording()
         await process(note: note, directory: directory)
     }
 
@@ -177,7 +180,9 @@ final class IOSMeetingSession: ObservableObject {
     private func finishRecordingState() {
         elapsedTimer?.invalidate()
         elapsedTimer = nil
-        recorder.stop()
+        // Recorder teardown/finalization happens via the awaited
+        // finishRecording() at each call site — NOT here, so the normal stop
+        // path can suspend until the WAV headers are closed.
         isRecording = false
     }
 
@@ -187,6 +192,7 @@ final class IOSMeetingSession: ObservableObject {
         note.status = .failed
         note.duration = Date().timeIntervalSince(startedAt ?? Date())
         try? modelContext.save()
+        await recorder.finishRecording()
         fail(error)
     }
 

@@ -48,6 +48,8 @@ build/
 .local-build-release/
 .local-test-build/
 .local-home/
+.local-macos-build/
+.local-ios-build/
 dist/
 
 ## Code coverage
