@@ -132,6 +132,7 @@ final class MeetingRecordingSession: ObservableObject {
             for task in transcriptionTasks {
                 utterances.append(contentsOf: try await task.value)
             }
+            transcriptionTasks.removeAll()
             let merged = MeetingTranscriber.merge(utterances)
             note.segmentsJSON = String(data: try JSONEncoder().encode(merged), encoding: .utf8) ?? "[]"
             note.transcriptionModelName = transcriber.currentModelName
@@ -150,6 +151,10 @@ final class MeetingRecordingSession: ObservableObject {
             NotificationCenter.default.post(name: .meetingNoteSaved, object: note)
             logger.notice("Meeting note saved")
         } catch {
+            // Cancel any not-yet-awaited segment tasks so a failure doesn't leave them
+            // running detached (their results would never be consumed).
+            for task in transcriptionTasks where !task.isCancelled { task.cancel() }
+            transcriptionTasks.removeAll()
             note.status = .failed
             note.audioDirectoryPath = audioDirectory?.path
             try? modelContext.save()
@@ -337,6 +342,8 @@ final class MeetingRecordingSession: ObservableObject {
         warningMessage = nil
         elapsedTime = 0
         currentSegmentIndex = 0
+        // Drop any stale task handles from a previous meeting before starting a new one.
+        for task in transcriptionTasks where !task.isCancelled { task.cancel() }
         transcriptionTasks = []
         isSystemAudioActive = false
         systemRecorder = nil

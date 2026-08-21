@@ -375,6 +375,7 @@ struct SettingsView: View {
     private static let supportedDictationLanguages: [DictationLanguage] = [
         DictationLanguage(code: "en", englishName: "English", nativeName: "English"),
         DictationLanguage(code: "cs", englishName: "Czech", nativeName: "Čeština"),
+        DictationLanguage(code: "fi", englishName: "Finnish", nativeName: "Suomi"),
         DictationLanguage(code: "sk", englishName: "Slovak", nativeName: "Slovenčina"),
         DictationLanguage(code: "de", englishName: "German", nativeName: "Deutsch"),
         DictationLanguage(code: "fr", englishName: "French", nativeName: "Français"),

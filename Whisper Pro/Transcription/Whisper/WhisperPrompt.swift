@@ -29,6 +29,9 @@ class WhisperPrompt: ObservableObject {
         "es": "¡Hola, ¿cómo estás? Encantado de conocerte.",
         "fr": "Bonjour, comment allez-vous? Ravi de vous rencontrer.",
         "de": "Hallo, wie geht es dir? Schön dich kennenzulernen.",
+        // Finnish (Suomi) — no Latin-script accented clutter, so Whisper doesn't get
+        // biased toward English or Swedish when Antti starts dictating in Finnish.
+        "fi": "Hei, kuinka voit? Hauska tutustua.",
         "it": "Ciao, come stai? Piacere di conoscerti.",
         "pt": "Olá, como você está? Prazer em conhecê-lo.",
         "ru": "Здравствуйте, как ваши дела? Приятно познакомиться.",
@@ -88,9 +91,12 @@ class WhisperPrompt: ObservableObject {
         // Get the currently selected language from UserDefaults
         let selectedLanguage = UserDefaults.standard.string(forKey: "SelectedLanguage") ?? "en"
         
-        // Get the prompt for the selected language (custom if available, otherwise default)
+        // "auto" (or any non-language value) must produce an EMPTY prompt: a prompt in
+        // one language biases Whisper's language detection toward that language and
+        // breaks seamless multi-language dictation (e.g. Finnish/English). Only a
+        // concretely pinned language gets its priming sample.
         let basePrompt = getLanguagePrompt(for: selectedLanguage)
-        let prompt = basePrompt.isEmpty ? "" : basePrompt
+        let prompt = (selectedLanguage == "auto" || selectedLanguage.isEmpty) ? "" : basePrompt
         
         transcriptionPrompt = prompt
         UserDefaults.standard.set(prompt, forKey: "TranscriptionPrompt")

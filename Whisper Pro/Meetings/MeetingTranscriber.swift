@@ -102,6 +102,11 @@ struct MeetingTranscriber {
         field("model", modelName)
         field("response_format", "verbose_json")
         field("temperature", "0")
+        // Language: auto by default so a meeting can flow between Finnish and English
+        // (or any mix) without being pinned. A concrete "SelectedLanguage" is honored,
+        // but the dictation prompt ("TranscriptionPrompt") is deliberately NOT sent:
+        // Whisper's prompt conditions language detection, and a dictation sample in one
+        // language would bias an entire meeting segment toward that language.
         let language = UserDefaults.standard.string(forKey: "SelectedLanguage") ?? "auto"
         if language != "auto", !language.isEmpty { field("language", language) }
         append("--\(boundary)--\(crlf)")

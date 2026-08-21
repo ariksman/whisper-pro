@@ -40,7 +40,11 @@ final class IOSMeetingRecorder {
         guard !isRecording else { return }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.record, mode: .spokenAudio, options: [.allowBluetooth])
+            // Mix with other apps' audio: activating WITHOUT .mixWithOthers interrupts
+            // whatever is playing — including the call being recorded. Background
+            // recording still survives lock screen because the engine keeps the
+            // recording session active (UIBackgroundModes: audio).
+            try session.setCategory(.record, mode: .spokenAudio, options: [.mixWithOthers, .allowBluetooth])
             try session.setActive(true)
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
@@ -78,12 +82,15 @@ final class IOSMeetingRecorder {
             tapInstalled = false
         }
         engine.stop()
-        writerQueue.sync {
-            do { try writer?.finish() }
-            catch { report(error) }
-            writer = nil
+        // Async, not sync: this can run on the main thread while the writer queue is
+        // finishing a large append; a synchronous wait from here could deadlock.
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+            do { try self.writer?.finish() }
+            catch { self.report(error) }
+            self.writer = nil
+            self.cleanupAfterStop()
         }
-        cleanupAfterStop()
     }
 
     private func installObservers() {
@@ -101,6 +108,9 @@ final class IOSMeetingRecorder {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
+            // Only pause when a recording is actually running; otherwise the engine
+            // would sit paused in a half-started state with no one to resume it.
+            guard isRecording else { return }
             engine.pause()
         case .ended:
             guard isRecording else { return }
@@ -119,6 +129,14 @@ final class IOSMeetingRecorder {
         guard isRecording, !engine.isRunning else { return }
         do {
             try AVAudioSession.sharedInstance().setActive(true)
+            // A route change can invalidate the tap's input format (e.g. Bluetooth
+            // headphones disconnect); rebuilding the converter for the new format
+            // keeps the WAV at a consistent 16 kHz instead of writing garbage frames.
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            if format.sampleRate > 0, format.channelCount > 0 {
+                converter = PCM16Converter(inputFormat: format) ?? converter
+            }
             try engine.start()
         } catch {
             report(RecorderError.recordingFailed("audio route changed and recording could not resume: \(error.localizedDescription)"))
