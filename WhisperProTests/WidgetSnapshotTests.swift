@@ -92,7 +92,7 @@ struct WidgetSnapshotTests {
               let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "snapshot", code: 1)
         }
-        try png.write(to: URL(fileURLWithPath: path))
+        try png.write(to: TestArtifacts.url(for: path))
     }
 
     private func render(_ context: WidgetVariantContext, to path: String) throws {
@@ -107,7 +107,7 @@ struct WidgetSnapshotTests {
               let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "snapshot", code: 1)
         }
-        try png.write(to: URL(fileURLWithPath: path))
+        try png.write(to: TestArtifacts.url(for: path))
     }
 
     @Test func renderShort() throws {
@@ -239,7 +239,7 @@ struct WidgetSnapshotTests {
               let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "snapshot", code: 1)
         }
-        try png.write(to: URL(fileURLWithPath: path))
+        try png.write(to: TestArtifacts.url(for: path))
     }
 
     @Test func renderLong() throws {

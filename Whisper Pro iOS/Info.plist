@@ -3,6 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Whisper Pro records your voice to transcribe it.</string>
+	<string>Whisper Pro records meetings you start to create meeting notes.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>

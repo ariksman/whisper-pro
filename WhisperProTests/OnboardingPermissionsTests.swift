@@ -12,7 +12,7 @@ import AppKit
 struct OnboardingPermissionsTests {
 
     private func makeController() -> OnboardingPermissionController {
-        OnboardingCoordinator(defaults: UserDefaults(suiteName: "OnboardingPermissionsTests")!).permissions
+        OnboardingCoordinator(defaults: .standard).permissions
     }
 
     @Test func grantedPermissionIsNeverLocked() {
@@ -96,7 +96,7 @@ struct OnboardingPermissionsTests {
               let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "snapshot", code: 1)
         }
-        try png.write(to: URL(fileURLWithPath: "/tmp/onboarding-trust.png"))
+        try png.write(to: TestArtifacts.url(for: "/tmp/onboarding-trust.png"))
     }
 
     private func render(
@@ -142,6 +142,6 @@ struct OnboardingPermissionsTests {
               let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "snapshot", code: 1)
         }
-        try png.write(to: URL(fileURLWithPath: path))
+        try png.write(to: TestArtifacts.url(for: path))
     }
 }

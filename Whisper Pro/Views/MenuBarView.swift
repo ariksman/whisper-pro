@@ -23,6 +23,19 @@ private final class LaunchAtLoginMenuState: ObservableObject {
     }
 }
 
+private struct MeetingNotesMenuItem: View {
+    @EnvironmentObject var session: MeetingRecordingSession
+
+    var body: some View {
+        Button(session.isRecording
+               ? String(localized: "Stop Meeting Notes")
+               : String(localized: "Start Meeting Notes")) {
+            Task { await session.toggle() }
+        }
+        .disabled(!session.isRecording && session.status.isInProgress)
+    }
+}
+
 struct MenuBarView: View {
     @EnvironmentObject var engine: WhisperProEngine
     @EnvironmentObject var recorderUIManager: RecorderUIManager
@@ -69,6 +82,8 @@ struct MenuBarView: View {
             Button("Toggle Recorder") {
                 recorderUIManager.handleToggleRecorderPanelNotification()
             }
+
+            MeetingNotesMenuItem()
 
             Divider()
 

@@ -3,6 +3,8 @@ import SwiftUI
 struct SetupView: View {
     @State private var apiKey = ""
     @State private var savedKeyExists = SharedKeychain.get(forKey: SharedKeychain.sonioxKey) != nil
+    @State private var groqKey = ""
+    @State private var savedGroqKeyExists = SharedKeychain.get(forKey: SharedKeychain.groqKey) != nil
     @State private var microphoneGranted = false
 
     var body: some View {
@@ -25,6 +27,29 @@ struct SetupView: View {
                         Label("Key saved", systemImage: "checkmark.circle")
                             .foregroundStyle(.green)
                     }
+                }
+
+                Section {
+                    SecureField("Paste your key", text: $groqKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    Button("Save key") {
+                        if SharedKeychain.save(groqKey, forKey: SharedKeychain.groqKey) {
+                            savedGroqKeyExists = true
+                            groqKey = ""
+                        }
+                    }
+                    .disabled(groqKey.isEmpty)
+
+                    if savedGroqKeyExists {
+                        Label("Key saved", systemImage: "checkmark.circle")
+                            .foregroundStyle(.green)
+                    }
+                } header: {
+                    Text("Groq API key")
+                } footer: {
+                    Text("Powers meeting transcription and the notes written from it.")
                 }
 
                 Section("Microphone") {

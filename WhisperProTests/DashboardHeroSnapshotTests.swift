@@ -89,6 +89,6 @@ struct DashboardHeroSnapshotTests {
               let png = rep.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "snapshot", code: 1)
         }
-        try png.write(to: URL(fileURLWithPath: path))
+        try png.write(to: TestArtifacts.url(for: path))
     }
 }

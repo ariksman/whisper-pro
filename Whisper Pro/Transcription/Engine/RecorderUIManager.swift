@@ -258,11 +258,34 @@ class RecorderUIManager: ObservableObject, RecorderPanelPresenting {
                 await dismissRecorderPanel()
             }
         } else {
+            // Starting NEW dictation: strict mic mutual exclusion (see
+            // RecordingModeStartPolicy). While a meeting is recording OR
+            // post-processing, refuse — never auto-stop it; its own stop
+            // controls remain usable.
+            if let meetingSession = meetingSessionProvider?() {
+                let decision = RecordingModeStartPolicy.decideStart(
+                    for: .dictation,
+                    isDictationActive: engine.recordingState != .idle,
+                    isMeetingActive: meetingSession.isMeetingBusyForStartGate
+                )
+                if case .refusedOtherModeActive = decision {
+                    NotificationManager.shared.showNotification(
+                        title: String(localized: "Stop the meeting recording before starting dictation"),
+                        type: .warning
+                    )
+                    return
+                }
+            }
             SoundManager.shared.playStartSound()
             isRecorderPanelVisible = true
             await engine.toggleRecord(modeId: modeId)
         }
     }
+
+    /// Mic arbitration hook (see RecordingModeStartPolicy): supplies the meeting
+    /// session for dictation start-gating. Injected after init by the
+    /// composition root; nil in previews/tests without a meeting session.
+    var meetingSessionProvider: (@MainActor () -> MeetingRecordingSession?)?
 
     func dismissRecorderPanel() async {
         guard let engine = engine else { return }

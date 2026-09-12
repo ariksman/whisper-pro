@@ -23,6 +23,7 @@ provider (e.g. Soniox), with optional AI cleanup of the text.
 - ⚡ **Fastest voice-to-text on macOS**: hotkey, speak, text streams in live
 - 🎧 **Auto-pauses your music** while you talk
 - ↩️ **Sends on Enter for you**: dictate, and the message is gone
+- 🗒️ **Meeting notes**: record a call, get a summary with decisions and action items
 - 🎓 **English coach**, built from what you actually dictate
 - 🔌 **Any engine**: cloud (Soniox) or fully local models
 - 📝 **Learns your words**: personal dictionary & replacements
@@ -68,13 +69,36 @@ Whisper Pro also ships an iOS custom keyboard for dictation, no letter keys, jus
 Soniox transcription typed straight into the focused field.
 
 1. Build and install the "Whisper Pro iOS" app target on your iPhone.
-2. Open the app and enter your Soniox API key in the setup screen.
+2. Open the app, go to the **Setup** tab and enter your Soniox API key.
 3. In iOS Settings, General, Keyboard, Keyboards, add Whisper Pro and turn on
    **Allow Full Access** (required so the keyboard can reach Soniox).
 4. Switch to the Whisper Pro keyboard in any text field and tap to dictate.
 
 Status: builds and passes its unit tests on the iOS simulator; not yet verified on a
 physical device or published to TestFlight.
+
+## Meeting notes on iPhone
+
+The container app's **Meetings** tab records in-person meetings and calls on speaker
+through the microphone (iOS can't capture other apps' audio, so there is no Me/Others
+split), then transcribes them and writes the notes. Add a **Groq API key** in the Setup
+tab first, it powers both steps. Tap "Record meeting", stop when the meeting ends, and
+the note appears in the list with its status while it's being written. Open a meeting to
+rename it, read the notes, expand the full transcript, regenerate the summary, or share
+it. Recording keeps running with the screen locked. Meeting capture requests a
+`playAndRecord` / `default` audio session with mixing and Bluetooth input enabled,
+rather than an input-only session that silences playback. iOS call/routing restrictions
+still apply; this does not capture another app's audio directly.
+
+On Mac, dictation starts (including assistant follow-ups) and meeting recording share
+a start gate. Pending dictation startup and abandoned recorder-acquisition cleanup
+keep that gate busy; Stop and Cancel remain available.
+
+Finished meetings sync between the Mac and the iPhone through your own iCloud
+(CloudKit private database). Sync needs a provisioned build on the Mac side —
+`make signed` (which now requires your `DEV_TEAM` in the untracked Makefile override) —
+while ad-hoc `make local` builds automatically fall back to a local store and simply
+don't sync.
 
 ## Requirements
 
@@ -92,6 +116,10 @@ Whisper Pro asks for two macOS permissions on first launch:
 It also requests **Screen Recording** and Apple Events access to read context (the
 frontmost app and, for supported browsers, the current URL) used by Modes to pick the
 right prompt automatically.
+
+Meeting Notes additionally asks for **Audio Capture** the first time you record a meeting,
+so it can capture the other side of the call as well as your microphone. Without it the
+meeting is recorded from the microphone only, and the Meetings screen says so.
 
 ## Troubleshooting
 

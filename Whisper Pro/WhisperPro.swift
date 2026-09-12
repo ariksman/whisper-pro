@@ -7,7 +7,9 @@ import AppIntents
 import FluidAudio
 import Sticker
 
+#if !WHISPERPRO_HEADLESS_TESTING
 @main
+#endif
 struct WhisperProApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     let container: ModelContainer
@@ -18,6 +20,7 @@ struct WhisperProApp: App {
     @StateObject private var transcriptionModelManager: TranscriptionModelManager
     @StateObject private var recorderUIManager: RecorderUIManager
     @StateObject private var recordingShortcutManager: RecordingShortcutManager
+    @StateObject private var meetingRecordingSession: MeetingRecordingSession
     @StateObject private var updaterViewModel: UpdaterViewModel
     @StateObject private var menuBarManager: MenuBarManager
     @StateObject private var aiService = AIService()
@@ -53,6 +56,7 @@ struct WhisperProApp: App {
             WordReplacement.self,
             SessionMetric.self,
             CoachNote.self,
+            MeetingNote.self,
             TypedDailyMetric.self,
             ProcessedLog.self,
             TypedPromptSignature.self
@@ -150,8 +154,33 @@ struct WhisperProApp: App {
         _recorderUIManager = StateObject(wrappedValue: recorderUIManager)
         _engine = StateObject(wrappedValue: engine)
 
+        let meetingRecordingSession = MeetingRecordingSession(
+            modelContext: resolvedContainer.mainContext,
+            modelManager: transcriptionModelManager,
+            serviceRegistry: engine.serviceRegistry,
+            aiService: aiService
+        )
+        _meetingRecordingSession = StateObject(wrappedValue: meetingRecordingSession)
+
+        // Strict mic mutual exclusion between dictation and meeting recording
+        // (see RecordingModeStartPolicy): starts are REFUSED while the other
+        // mode is busy; neither mode ever auto-stops the other.
+        recorderUIManager.meetingSessionProvider = { [weak meetingRecordingSession] in
+            meetingRecordingSession
+        }
+        engine.meetingActivityProvider = { [weak meetingRecordingSession] in
+            meetingRecordingSession?.isMeetingBusyForStartGate ?? false
+        }
+        meetingRecordingSession.dictationActivityProvider = { [weak engine] in
+            engine?.isDictationBusyForMeetingGate ?? false
+        }
+
         // 7. Create other services that depend on engine
-        let recordingShortcutManager = RecordingShortcutManager(engine: engine, recorderUIManager: recorderUIManager)
+        let recordingShortcutManager = RecordingShortcutManager(
+            engine: engine,
+            recorderUIManager: recorderUIManager,
+            meetingRecordingSession: meetingRecordingSession
+        )
         _recordingShortcutManager = StateObject(wrappedValue: recordingShortcutManager)
 
         let menuBarManager = MenuBarManager()
@@ -217,7 +246,7 @@ struct WhisperProApp: App {
         return lines.joined(separator: "\n")
     }
 
-    private static func createPersistentContainer(schema: Schema, logger: Logger) throws -> ModelContainer {
+    static func createPersistentContainer(schema: Schema, logger: Logger) throws -> ModelContainer {
         // Data lives under the WhisperPro identifier — same folder as Recordings/ and
         // WhisperModels/. The old VoiceInk folder was a leftover from the rename and
         // pointing the stores there orphaned the real transcript/dictionary/stats history.
@@ -230,6 +259,7 @@ struct WhisperProApp: App {
         let dictionaryStoreURL = appSupportURL.appendingPathComponent("dictionary.store")
         let statsStoreURL = appSupportURL.appendingPathComponent("stats.store")
         let coachStoreURL = appSupportURL.appendingPathComponent("coach.store")
+        let meetingsStoreURL = appSupportURL.appendingPathComponent("meetings.store")
         // Derived chat-log metrics are safe to rebuild. Keep them in their own v2 store
         // so old experimental/corrupt typed stores never block app launch or dictation.
         let typedStoreURL = appSupportURL.appendingPathComponent("typed-v2.store")
@@ -269,6 +299,31 @@ struct WhisperProApp: App {
             cloudKitDatabase: .none
         )
 
+        let meetingsSchema = Schema([MeetingNote.self])
+        let meetingStoreMode = MeetingStoreModePolicy.currentMode()
+        // The factory builds ONLY the configuration matching the mode it is
+        // handed, so a CloudKit ModelConfiguration is never even constructed
+        // unless CloudKit is actually being attempted (unentitled/XCTest/
+        // simulator processes stay on the local path end to end).
+        func makeMeetingsConfig(for mode: MeetingStoreMode) -> ModelConfiguration {
+            switch mode {
+            case .local:
+                return ModelConfiguration(
+                    "meetings",
+                    schema: meetingsSchema,
+                    url: meetingsStoreURL,
+                    cloudKitDatabase: .none
+                )
+            case .cloudKit(let containerIdentifier):
+                return ModelConfiguration(
+                    "meetings",
+                    schema: meetingsSchema,
+                    url: meetingsStoreURL,
+                    cloudKitDatabase: .private(containerIdentifier)
+                )
+            }
+        }
+
         let typedSchema = Schema([TypedDailyMetric.self, ProcessedLog.self, TypedPromptSignature.self])
         let typedConfig = ModelConfiguration(
             "typed",
@@ -277,12 +332,36 @@ struct WhisperProApp: App {
             cloudKitDatabase: .none
         )
 
-        do {
-            return try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, typedConfig)
-        } catch {
-            logger.error("❌ Failed to create persistent ModelContainer:\n\(Self.fullErrorDescription(error), privacy: .public)")
-            throw error
+        // Attempt CloudKit first when entitled; a synchronous construction
+        // failure falls back to the local persistent store exactly once
+        // (resolveStore) instead of escalating to the outer in-memory
+        // fallback for every store.
+        let (resolvedMode, resolvedContainer, fallbackError) = try MeetingStoreModePolicy.resolveStore(
+            selectedMode: meetingStoreMode,
+            factory: { mode -> ModelContainer in
+                let meetingsConfig = makeMeetingsConfig(for: mode)
+                return try ModelContainer(
+                    for: schema,
+                    configurations: transcriptConfig,
+                    dictionaryConfig,
+                    statsConfig,
+                    coachConfig,
+                    meetingsConfig,
+                    typedConfig
+                )
+            }
+        )
+        if let fallbackError {
+            logger.warning("CloudKit meeting notes storage is unavailable; using the local store. CloudKit error:\n\(Self.fullErrorDescription(fallbackError), privacy: .public)")
         }
+        switch resolvedMode {
+        case .local:
+            logger.info("Meeting notes storage is using local-only mode.")
+        case .cloudKit(let cloudContainerIdentifier):
+            logger.info("Meeting notes storage is using CloudKit private database sync (\(cloudContainerIdentifier, privacy: .public)).")
+        }
+
+        return resolvedContainer
     }
 
     private static func createInMemoryContainer(schema: Schema, logger: Logger) throws -> ModelContainer {
@@ -298,11 +377,14 @@ struct WhisperProApp: App {
         let coachSchema = Schema([CoachNote.self])
         let coachConfig = ModelConfiguration("coach", schema: coachSchema, isStoredInMemoryOnly: true)
 
+        let meetingsSchema = Schema([MeetingNote.self])
+        let meetingsConfig = ModelConfiguration("meetings", schema: meetingsSchema, isStoredInMemoryOnly: true)
+
         let typedSchema = Schema([TypedDailyMetric.self, ProcessedLog.self, TypedPromptSignature.self])
         let typedConfig = ModelConfiguration("typed", schema: typedSchema, isStoredInMemoryOnly: true)
 
         do {
-            return try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, typedConfig)
+            return try ModelContainer(for: schema, configurations: transcriptConfig, dictionaryConfig, statsConfig, coachConfig, meetingsConfig, typedConfig)
         } catch {
             logger.error("❌ Failed to create in-memory ModelContainer:\n\(Self.fullErrorDescription(error), privacy: .public)")
             throw error
@@ -322,6 +404,7 @@ struct WhisperProApp: App {
                         .environmentObject(transcriptionModelManager)
                         .environmentObject(recorderUIManager)
                         .environmentObject(recordingShortcutManager)
+                        .environmentObject(meetingRecordingSession)
                         .environmentObject(updaterViewModel)
                         .environmentObject(menuBarManager)
                         .environmentObject(aiService)
@@ -387,6 +470,7 @@ struct WhisperProApp: App {
                 .environmentObject(transcriptionModelManager)
                 .environmentObject(recorderUIManager)
                 .environmentObject(recordingShortcutManager)
+                .environmentObject(meetingRecordingSession)
                 .environmentObject(menuBarManager)
                 .environmentObject(updaterViewModel)
                 .environmentObject(aiService)

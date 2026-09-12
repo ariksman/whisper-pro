@@ -43,19 +43,12 @@ dev: build run
 # test host loads whisper.framework with a different Team ID and dies at launch.
 # UI tests are skipped, they drive a second copy of the app and fail whenever
 # your own Whisper Pro is already running.
+TEST_DERIVED_DATA ?= $(CURDIR)/.local-test-build
+TEST_OPTIONS ?=
+XCODEBUILD_FLAGS ?=
+
 test: check setup
-	xcodebuild test -project "Whisper Pro.xcodeproj" -scheme "Whisper Pro" \
-		-configuration Debug -destination 'platform=macOS' \
-		-skip-testing:WhisperProUITests \
-		-derivedDataPath "$(CURDIR)/.local-test-build" \
-		CODE_SIGN_IDENTITY="-" \
-		CODE_SIGN_STYLE=Manual \
-		CODE_SIGNING_REQUIRED=NO \
-		CODE_SIGNING_ALLOWED=YES \
-		DEVELOPMENT_TEAM="" \
-		PROVISIONING_PROFILE_SPECIFIER="" \
-		ENABLE_TESTABILITY=YES \
-		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Whisper Pro/WhisperPro.local.entitlements"
+	python3 scripts/test-headless.py --derived-data "$(TEST_DERIVED_DATA)" $(TEST_OPTIONS)
 
 # Prerequisites
 check:
@@ -95,6 +88,7 @@ local: check setup
 	@echo "Building Whisper Pro for local use (no Apple Developer certificate required)..."
 	@rm -rf "$(LOCAL_DERIVED_DATA)"
 	xcodebuild -project "Whisper Pro.xcodeproj" -scheme "Whisper Pro" -configuration Debug \
+		-jobs 2 $(XCODEBUILD_FLAGS) \
 		-derivedDataPath "$(LOCAL_DERIVED_DATA)" \
 		-xcconfig LocalBuild.xcconfig \
 		CODE_SIGN_IDENTITY="-" \
@@ -127,18 +121,24 @@ sync-api-keys:
 	@echo "API keys are entered in the app's settings and stored per-user — nothing to sync."
 
 signed: check setup sync-api-keys
-	@echo "Building signed dev build (stable Apple Development signature)..."
+	@if [ -z "$(DEV_TEAM)" ]; then \
+		echo "Error: make signed now needs DEV_TEAM (your Apple team ID) for CloudKit provisioning."; \
+		echo "Set it in your untracked Makefile override, e.g.: DEV_TEAM := A6D3VFTJYT"; \
+		exit 1; \
+	fi
+	@echo "Building signed dev build with CloudKit (stable Apple Development signature)..."
 	@rm -rf "$(LOCAL_DERIVED_DATA)"
-	xcodebuild -project "Whisper Pro.xcodeproj" -scheme "Whisper Pro" -configuration Debug \
+	xcodebuild -allowProvisioningUpdates \
+		-project "Whisper Pro.xcodeproj" -scheme "Whisper Pro" -configuration Debug \
 		-derivedDataPath "$(LOCAL_DERIVED_DATA)" \
-		-xcconfig LocalBuild.xcconfig \
-		CODE_SIGN_IDENTITY="-" \
-		CODE_SIGNING_REQUIRED=NO \
+		CODE_SIGN_IDENTITY="$(SIGN_IDENTITY)" \
+		CODE_SIGN_STYLE=Automatic \
+		CODE_SIGNING_REQUIRED=YES \
 		CODE_SIGNING_ALLOWED=YES \
-		DEVELOPMENT_TEAM="" \
+		DEVELOPMENT_TEAM="$(DEV_TEAM)" \
 		PRODUCT_BUNDLE_IDENTIFIER="$(APP_BUNDLE_ID)" \
 		ENABLE_DEBUG_DYLIB=NO \
-		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Whisper Pro/WhisperPro.local.entitlements" \
+		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Whisper Pro/WhisperPro+CloudKit.entitlements" \
 		SWIFT_ACTIVE_COMPILATION_CONDITIONS='$$(inherited) LOCAL_BUILD' \
 		build
 	@APP_PATH="$(LOCAL_DERIVED_DATA)/Build/Products/Debug/Whisper Pro.app" && \
@@ -149,10 +149,6 @@ signed: check setup sync-api-keys
 	mkdir -p "$(SIGNED_APP)" && \
 	rsync -a --delete "$$APP_PATH/" "$(SIGNED_APP)/" && \
 	xattr -cr "$(SIGNED_APP)" && \
-	echo "Re-signing with your Apple Development cert..." && \
-	codesign --force --deep --options runtime \
-		--entitlements "$(CURDIR)/Whisper Pro/WhisperPro.local.entitlements" \
-		--sign "$(SIGN_IDENTITY)" "$(SIGNED_APP)" && \
 	echo "" && \
 	echo "Done. Launching $(SIGNED_APP)" && \
 	open "$(SIGNED_APP)" && \

@@ -20,6 +20,7 @@ extension Notification.Name {
     static let sessionMetricsDidChange = Notification.Name("sessionMetricsDidChange")
     static let typedMetricsDidChange = Notification.Name("typedMetricsDidChange")
     static let englishCoachCorrectionReady = Notification.Name("englishCoachCorrectionReady")
+    static let meetingNoteSaved = Notification.Name("meetingNoteSaved")
     static let audioDeviceSwitchRequired = Notification.Name("audioDeviceSwitchRequired")
     static let scrollToSonioxBalance = Notification.Name("scrollToSonioxBalance")
 }
