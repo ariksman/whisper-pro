@@ -60,7 +60,7 @@ final class IOSMeetingRecorder: IOSMeetingRecording {
         let session = AVAudioSession.sharedInstance()
         do {
             // Do not interrupt the call/media being recorded.
-            try session.setCategory(.record, mode: .spokenAudio, options: [.mixWithOthers, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth])
             try session.setActive(true)
             let pipeline = try InputPipeline(format: engine.inputNode.outputFormat(forBus: 0))
             let sink = MeetingWAVSink(

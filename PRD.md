@@ -85,6 +85,10 @@ provider-agnostic transcription, and an output pipeline that produces text ready
 1. Before a call, the user opens **Meetings** and presses "Record meeting" (or uses the
    menu bar item / the Meeting Notes shortcut). The header switches to a live elapsed
    timer with a Stop button, and the meeting appears in the list right away.
+   On Mac, every dictation start (including assistant follow-ups) uses the shared
+   engine gate. It reserves before deferred startup, rechecks before recorder
+   acquisition, and keeps abandoned acquisition cleanup busy; Stop/Cancel remains
+   available and stale callbacks cannot acquire or clear a newer start.
 2. Whisper Pro records two tracks: the microphone ("Me") and system audio ("Others").
    If system audio isn't available (macOS below 14.4, or Audio Capture permission not
    granted), the meeting still records from the microphone alone and the screen says so.
@@ -99,7 +103,9 @@ provider-agnostic transcription, and an output pipeline that produces text ready
    Groq doing both the transcription and the notes. The record control is pinned above
    the tab bar and turns into the live timer with a Stop button; without a Groq key the
    tab points the user at Setup instead. The detail screen adds sharing the notes
-   through the iOS share sheet.
+   through the iOS share sheet. Its meeting-specific audio session uses
+   `playAndRecord` + `default` with `mixWithOthers` and Bluetooth input, requesting
+   playback coexistence without overriding iOS call/routing restrictions.
 6. Finished meetings sync between the Mac and the iPhone through the user's own
    iCloud (CloudKit private database — no third-party backend). Provisioned builds
    (`make signed`, TestFlight) sync; ad-hoc `make local` builds fall back to a local

@@ -9,6 +9,8 @@ let package = Package(
     targets: [
         .target(name: "MeetingCoreVerification", path: ".", sources: [
             "Whisper Pro/HeadlessTestLaunchPolicy.swift",
+            "Whisper Pro/Shortcuts/RecordingModeStartPolicy.swift",
+            "Whisper Pro/Transcription/Engine/DictationStartBoundary.swift",
             "Whisper Pro/Meetings/MeetingNote.swift",
             "Whisper Pro iOS/Meetings/IOSMeetingSession.swift",
             "Whisper Pro iOS/Meetings/MeetingRecorderLifecycle.swift",

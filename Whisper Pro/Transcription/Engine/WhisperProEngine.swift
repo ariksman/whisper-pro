@@ -40,7 +40,15 @@ class WhisperProEngine: NSObject, ObservableObject {
     var forceAutoSendOnCommit = false
     var currentSession: TranscriptionSession?
     private var currentSessionTranscriptionConfiguration: TranscriptionRuntimeConfiguration?
-    private var activeRecordingStartID: UUID?
+    private let recordingStartBoundary = DictationStartBoundary()
+    private var activeRecordingStartID: UUID? { recordingStartBoundary.activeID }
+    var meetingActivityProvider: (@MainActor () -> Bool)? {
+        get { recordingStartBoundary.meetingIsBusy }
+        set { recordingStartBoundary.meetingIsBusy = newValue }
+    }
+    var isDictationBusyForMeetingGate: Bool {
+        recordingState != .idle || recordingStartBoundary.isBusy
+    }
     private var activePipelineTranscriptionID: UUID?
     private var canceledPipelineTranscriptionIDs = Set<UUID>()
     private var activeRecordingUseCase: RecordingUseCase = .newSession
@@ -157,7 +165,7 @@ class WhisperProEngine: NSObject, ObservableObject {
         if recordingState == .recording {
             activePipelineUseCase = activeRecordingUseCase
             activeRecordingUseCase = .newSession
-            activeRecordingStartID = nil
+            recordingStartBoundary.cancel()
             cancelPendingLiveTranscriptUpdate()
             partialTranscript = ""
             recordingState = .transcribing
@@ -192,6 +200,17 @@ class WhisperProEngine: NSObject, ObservableObject {
                 await cleanupResources()
             }
         } else {
+            // Every funnel, including a visible assistant follow-up, enters here.
+            // Reserve synchronously before a permission callback/Task can defer us.
+            guard let startID = recordingStartBoundary.reserve(isIdle: recordingState == .idle) else {
+                if meetingActivityProvider?() == true {
+                    NotificationManager.shared.showNotification(
+                        title: String(localized: "Stop the meeting recording before starting dictation"),
+                        type: .warning)
+                }
+                return
+            }
+            self.recordingState = .starting
             let canContinueAssistantSession = isAssistantFollowUp && assistantSession.canSendFollowUp
             let recordingUseCase: RecordingUseCase = canContinueAssistantSession ? .assistantFollowUp : .newSession
 
@@ -211,13 +230,13 @@ class WhisperProEngine: NSObject, ObservableObject {
             requestRecordPermission { [self] granted in
                 if granted {
                     Task { @MainActor [self] in
-                        let startID = UUID()
-                        self.activeRecordingStartID = startID
+                        guard self.activeRecordingStartID == startID, !self.shouldCancelRecording else { return }
                         let activeModeTask = ActiveWindowService.shared.beginApplyingConfiguration(modeId: modeId) { [weak self] in
                             guard let self else { return false }
                             return self.activeRecordingStartID == startID && !self.shouldCancelRecording
                         }
 
+                        defer { activeModeTask.cancel() }
                         do {
                             let fileName = "\(UUID().uuidString).wav"
                             let permanentURL = self.recordingsDirectory.appendingPathComponent(fileName)
@@ -228,7 +247,6 @@ class WhisperProEngine: NSObject, ObservableObject {
                                 pendingChunks.withLock { $0.append(data) }
                             }
 
-                            self.recordingState = .starting
                             self.recorder.scheduleSystemMute()
 
                             // Connect to the streaming provider now, in parallel with the
@@ -246,6 +264,7 @@ class WhisperProEngine: NSObject, ObservableObject {
                                     configuration: configuration,
                                     startID: startID
                                 )
+                                guard self.activeRecordingStartID == startID, !self.shouldCancelRecording else { return }
                                 if let earlyCallback {
                                     self.recorder.onAudioChunk = { data in
                                         pendingChunks.withLock { $0.append(data) }
@@ -254,22 +273,16 @@ class WhisperProEngine: NSObject, ObservableObject {
                                 }
                             }
 
-                            try await self.recorder.startRecording(toOutputFile: permanentURL)
+                            let acquired = try await self.recordingStartBoundary.acquire(startID, start: {
+                                try await self.recorder.startRecording(toOutputFile: permanentURL)
+                            }, stopAbandoned: {
+                                await self.recorder.stopRecording()
+                            })
 
-                            guard self.activeRecordingStartID == startID,
+                            guard acquired, self.activeRecordingStartID == startID,
                                   self.recorderUIManager?.isRecorderPanelVisible ?? false,
                                   !self.shouldCancelRecording else {
-                                activeModeTask.cancel()
-                                let shouldKeepRecordingFile = self.shouldCancelRecording
-                                if self.activeRecordingStartID == startID {
-                                    await self.recorder.stopRecording()
-                                    self.cancelCurrentSession()
-                                    if !shouldKeepRecordingFile {
-                                        self.recordedFile = nil
-                                    }
-                                    self.recordingState = .idle
-                                    self.activeRecordingStartID = nil
-                                }
+                                await self.discardRecordingStart(startID, deleteAudio: false, showError: false)
                                 return
                             }
 
@@ -289,15 +302,7 @@ class WhisperProEngine: NSObject, ObservableObject {
                                 transcriptionModelManager: self.transcriptionModelManager
                             ) else {
                                 NotificationManager.shared.showNotification(title: String(localized: "No AI Model Selected"), type: .error)
-                                await self.recorder.stopRecording()
-                                self.cancelCurrentSession()
-                                try? FileManager.default.removeItem(at: permanentURL)
-                                self.recordedFile = nil
-                                self.recordingState = .idle
-                                self.activeRecordingStartID = nil
-                                self.clearActiveRecordingContext()
-                                await self.cleanupResources()
-                                await self.recorderUIManager?.dismissRecorderPanel()
+                                await self.discardRecordingStart(startID, deleteAudio: true, showError: false)
                                 return
                             }
 
@@ -319,6 +324,8 @@ class WhisperProEngine: NSObject, ObservableObject {
                                         startID: startID
                                     )
 
+                                    guard self.activeRecordingStartID == startID,
+                                          self.recordingState == .recording, !self.shouldCancelRecording else { return }
                                     if let realCallback {
                                         self.recorder.onAudioChunk = realCallback
                                         let buffered = pendingChunks.withLock { chunks -> [Data] in
@@ -336,7 +343,8 @@ class WhisperProEngine: NSObject, ObservableObject {
                             }
 
                             Task { @MainActor [weak self] in
-                                guard let self else { return }
+                                guard let self, self.activeRecordingStartID == startID,
+                                      !self.shouldCancelRecording else { return }
 
                                 let currentModel = ModeRuntimeResolver.transcriptionConfiguration(
                                     transcriptionModelManager: self.transcriptionModelManager
@@ -359,30 +367,44 @@ class WhisperProEngine: NSObject, ObservableObject {
                             }
 
                         } catch {
-                            activeModeTask.cancel()
+                            guard self.activeRecordingStartID == startID else { return }
                             self.logger.error("Recording failed to start: \(error, privacy: .public)")
-                            await self.recorder.stopRecording()
-                            self.cancelCurrentSession()
-                            if let recordedFile = self.recordedFile {
-                                try? FileManager.default.removeItem(at: recordedFile)
-                            }
-                            self.recordingState = .idle
-                            self.recordedFile = nil
-                            self.activeRecordingStartID = nil
-                            self.clearActiveRecordingContext()
-                            await self.cleanupResources()
-                            NotificationManager.shared.showNotification(title: String(localized: "Recording failed to start"), type: .error)
-                            await self.recorderUIManager?.dismissRecorderPanel()
+                            await self.discardRecordingStart(startID, deleteAudio: true, showError: true)
                         }
                     }
                 } else {
+                    guard activeRecordingStartID == startID else { return }
+                    recordingStartBoundary.release(startID)
+                    recordingState = .idle
                     logger.error("Recording permission denied")
                 }
             }
         }
     }
 
-    private func requestRecordPermission(response: @escaping (Bool) -> Void) {
+    /// A stale permission/provider/acquisition continuation may not stop a newer
+    /// recorder, clear its pipeline, or dismiss its panel. Keep the reservation
+    /// until all awaited cleanup for this start has completed.
+    private func discardRecordingStart(_ startID: UUID, deleteAudio: Bool, showError: Bool) async {
+        guard activeRecordingStartID == startID else { return }
+        await recorder.stopRecording()
+        guard activeRecordingStartID == startID else { return }
+        cancelCurrentSession()
+        if deleteAudio, let recordedFile { try? FileManager.default.removeItem(at: recordedFile) }
+        recordedFile = nil
+        clearActiveRecordingContext()
+        await cleanupResources(recordingStartID: startID)
+        guard activeRecordingStartID == startID else { return }
+        if showError {
+            NotificationManager.shared.showNotification(title: String(localized: "Recording failed to start"), type: .error)
+        }
+        await recorderUIManager?.dismissRecorderPanel()
+        guard activeRecordingStartID == startID else { return }
+        recordingStartBoundary.release(startID)
+        recordingState = .idle
+    }
+
+    private func requestRecordPermission(response: @escaping @MainActor (Bool) -> Void) {
         response(true)
     }
 
@@ -661,7 +683,7 @@ class WhisperProEngine: NSObject, ObservableObject {
     func resetRecordingSession() async {
         transcriptRecovery.clear()
         cancelCurrentSession()
-        activeRecordingStartID = nil
+        recordingStartBoundary.cancel()
         activePipelineTranscriptionID = nil
         canceledPipelineTranscriptionIDs.removeAll()
         shouldCancelRecording = false
@@ -675,12 +697,13 @@ class WhisperProEngine: NSObject, ObservableObject {
         clearActiveRecordingContext()
         await recorder.stopRecording()
         recordedFile = nil
-        recordingState = .idle
         await cleanupResources()
         await finishRecorderSession()
+        recordingState = .idle
     }
 
     private func requestRecordingCancellation() {
+        recordingStartBoundary.cancel()
         shouldCancelRecording = true
 
         if (recordingState == .transcribing || recordingState == .enhancing),
@@ -693,7 +716,7 @@ class WhisperProEngine: NSObject, ObservableObject {
 
     private func finishActiveRecorderCancellation() async {
         transcriptRecovery.clear()
-        activeRecordingStartID = nil
+        recordingStartBoundary.cancel()
         clearActiveRecordingContext()
         await recorder.stopRecording()
         await saveCanceledRecording()
@@ -702,8 +725,8 @@ class WhisperProEngine: NSObject, ObservableObject {
         partialTranscript = ""
         committedTranscript = ""
         partialTail = ""
-        recordingState = .idle
         await cleanupResources()
+        recordingState = .idle
     }
 
     private func saveCanceledRecording() async {
@@ -783,11 +806,18 @@ class WhisperProEngine: NSObject, ObservableObject {
         enhancementService?.clearCapturedContexts()
     }
 
-    func cleanupResources() async {
+    func cleanupResources(recordingStartID: UUID? = nil) async {
+        if let recordingStartID {
+            guard activeRecordingStartID == recordingStartID else { return }
+        } else {
+            recordingStartBoundary.cancel()
+        }
         logger.notice("cleanupResources: releasing model resources")
-        activeRecordingStartID = nil
         activeRecordingUseCase = .newSession
         await whisperModelManager.cleanupResources()
+        if let recordingStartID {
+            guard activeRecordingStartID == recordingStartID else { return }
+        }
         await serviceRegistry.cleanup()
         logger.notice("cleanupResources: completed")
     }

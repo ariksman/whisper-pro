@@ -85,7 +85,14 @@ split), then transcribes them and writes the notes. Add a **Groq API key** in th
 tab first, it powers both steps. Tap "Record meeting", stop when the meeting ends, and
 the note appears in the list with its status while it's being written. Open a meeting to
 rename it, read the notes, expand the full transcript, regenerate the summary, or share
-it. Recording keeps running with the screen locked.
+it. Recording keeps running with the screen locked. Meeting capture requests a
+`playAndRecord` / `default` audio session with mixing and Bluetooth input enabled,
+rather than an input-only session that silences playback. iOS call/routing restrictions
+still apply; this does not capture another app's audio directly.
+
+On Mac, dictation starts (including assistant follow-ups) and meeting recording share
+a start gate. Pending dictation startup and abandoned recorder-acquisition cleanup
+keep that gate busy; Stop and Cancel remain available.
 
 Finished meetings sync between the Mac and the iPhone through your own iCloud
 (CloudKit private database). Sync needs a provisioned build on the Mac side —

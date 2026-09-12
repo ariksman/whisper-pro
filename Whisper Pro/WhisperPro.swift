@@ -168,9 +168,11 @@ struct WhisperProApp: App {
         recorderUIManager.meetingSessionProvider = { [weak meetingRecordingSession] in
             meetingRecordingSession
         }
+        engine.meetingActivityProvider = { [weak meetingRecordingSession] in
+            meetingRecordingSession?.isMeetingBusyForStartGate ?? false
+        }
         meetingRecordingSession.dictationActivityProvider = { [weak engine] in
-            guard let engine else { return false }
-            return engine.recordingState != .idle
+            engine?.isDictationBusyForMeetingGate ?? false
         }
 
         // 7. Create other services that depend on engine
