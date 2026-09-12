@@ -7,7 +7,9 @@ import AppIntents
 import FluidAudio
 import Sticker
 
+#if !WHISPERPRO_HEADLESS_TESTING
 @main
+#endif
 struct WhisperProApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     let container: ModelContainer
@@ -242,7 +244,7 @@ struct WhisperProApp: App {
         return lines.joined(separator: "\n")
     }
 
-    private static func createPersistentContainer(schema: Schema, logger: Logger) throws -> ModelContainer {
+    static func createPersistentContainer(schema: Schema, logger: Logger) throws -> ModelContainer {
         // Data lives under the WhisperPro identifier — same folder as Recordings/ and
         // WhisperModels/. The old VoiceInk folder was a leftover from the rename and
         // pointing the stores there orphaned the real transcript/dictionary/stats history.

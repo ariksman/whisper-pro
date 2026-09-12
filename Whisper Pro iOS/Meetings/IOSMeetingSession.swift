@@ -4,6 +4,20 @@ import Foundation
 import SwiftData
 
 @MainActor
+protocol IOSMeetingRecording: AnyObject {
+    var onError: (@MainActor (Error) async -> Void)? { get set }
+    func start(in directory: URL) throws
+    func finishRecording() async throws
+}
+
+protocol IOSMeetingClient {
+    var transcriptionModel: String { get }
+    var summaryModel: String { get }
+    func transcribe(audioURL: URL) async throws -> [GroqMeetingClient.TranscriptionSegment]
+    func generateSummary(transcript: [MeetingUtterance], title: String) async throws -> String
+}
+
+@MainActor
 final class IOSMeetingSession: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var elapsedTime: TimeInterval = 0
@@ -12,18 +26,34 @@ final class IOSMeetingSession: ObservableObject {
     @Published private(set) var activeNote: MeetingNote?
 
     private let modelContext: ModelContext
-    private let client: GroqMeetingClient
-    private let recorder = IOSMeetingRecorder()
+    private let client: any IOSMeetingClient
+    private let recorder: any IOSMeetingRecording
+    private let requestPermission: () async -> Bool
+    private let rootDirectory: URL
     private var audioDirectory: URL?
     private var startedAt: Date?
     private var elapsedTimer: Timer?
+    private enum Operation { case idle, starting, recording, finishing, processing, cancellingStart }
+    private var operation: Operation = .idle
 
-    init(modelContext: ModelContext, client: GroqMeetingClient = GroqMeetingClient()) {
+    #if os(iOS)
+    convenience init(modelContext: ModelContext, client: GroqMeetingClient = GroqMeetingClient()) {
+        self.init(modelContext: modelContext, client: client, recorder: IOSMeetingRecorder(),
+                  rootDirectory: Self.meetingsRootDirectory,
+                  requestPermission: IOSMeetingRecorder.requestPermission)
+    }
+    #endif
+
+    // The injected path is also the production implementation. Tests only replace
+    // the device, network and permission boundary, never session lifecycle logic.
+    init(modelContext: ModelContext, client: any IOSMeetingClient,
+         recorder: any IOSMeetingRecording, rootDirectory: URL,
+         requestPermission: @escaping () async -> Bool) {
         self.modelContext = modelContext
         self.client = client
-        recorder.onError = { [weak self] error in
-            Task { @MainActor in await self?.stopAfterRecorderFailure(error) }
-        }
+        self.recorder = recorder
+        self.rootDirectory = rootDirectory
+        self.requestPermission = requestPermission
     }
 
     func toggle() async {
@@ -31,17 +61,23 @@ final class IOSMeetingSession: ObservableObject {
     }
 
     func start() async {
-        // Also reject during post-processing of the previous meeting, so the published
-        // status of the in-flight transcription can't interleave with a new recording.
-        guard !isRecording, status != .transcribing, status != .summarizing else { return }
+        guard operation == .idle else { return }
+        // Claim ownership BEFORE permission or finalization can suspend this actor.
+        operation = .starting
         resetRuntimeState()
-        guard await IOSMeetingRecorder.requestPermission() else {
+        let permitted = await requestPermission()
+        guard operation == .starting, !Task.isCancelled else {
+            operation = .idle
+            return
+        }
+        guard permitted else {
+            operation = .idle
             fail(IOSMeetingSessionError.microphonePermissionDenied)
             return
         }
 
         let id = UUID()
-        let directory = Self.meetingsRootDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+        let directory = rootDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
         let note = MeetingNote(
             id: id,
             title: Self.defaultTitle(at: Date()),
@@ -57,11 +93,20 @@ final class IOSMeetingSession: ObservableObject {
             activeNote = note
             audioDirectory = directory
             startedAt = Date()
+            recorder.onError = { [weak self] error in
+                await self?.stopAfterRecorderFailure(error, noteID: id)
+            }
             try recorder.start(in: directory)
+            operation = .recording
             status = .recording
             isRecording = true
             startElapsedTimer()
         } catch {
+            // Even a partially failed start can have a queued WAV finalizer.
+            // Keep this operation owned until the recorder's cleanup completes.
+            operation = .finishing
+            try? await recorder.finishRecording()
+            operation = .idle
             note.status = .failed
             try? modelContext.save()
             fail(error)
@@ -69,17 +114,36 @@ final class IOSMeetingSession: ObservableObject {
     }
 
     func stop() async {
-        guard isRecording, let note = activeNote, let directory = audioDirectory else { return }
+        if operation == .starting {
+            operation = .cancellingStart
+            return
+        }
+        guard operation == .recording, let note = activeNote, let directory = audioDirectory else { return }
+        operation = .finishing
+        defer { operation = .idle }
         finishRecordingState()
+        status = .transcribing
+        note.status = .transcribing
         note.duration = Date().timeIntervalSince(startedAt ?? Date())
+        try? modelContext.save()
         // The recorder finalizes WAV segment headers asynchronously; awaiting it
         // guarantees transcription below never reads an unclosed mic-*.wav.
-        await recorder.finishRecording()
-        await process(note: note, directory: directory)
+        do {
+            try await recorder.finishRecording()
+            operation = .processing
+            await process(note: note, directory: directory)
+        } catch {
+            note.status = .failed
+            note.audioDirectoryPath = directory.path
+            try? modelContext.save()
+            fail(error)
+        }
     }
 
     func retry(for note: MeetingNote) async {
-        guard !isRecording, note.status == .failed, let path = note.audioDirectoryPath else { return }
+        guard operation == .idle, note.status == .failed, let path = note.audioDirectoryPath else { return }
+        operation = .processing
+        defer { operation = .idle }
         resetRuntimeState()
         activeNote = note
         audioDirectory = URL(fileURLWithPath: path, isDirectory: true)
@@ -87,7 +151,9 @@ final class IOSMeetingSession: ObservableObject {
     }
 
     func regenerateSummary(for note: MeetingNote) async {
-        guard !isRecording else { return }
+        guard operation == .idle else { return }
+        operation = .processing
+        defer { operation = .idle }
         do {
             let utterances = try Self.decodeTranscript(note.segmentsJSON)
             status = .summarizing
@@ -186,13 +252,15 @@ final class IOSMeetingSession: ObservableObject {
         isRecording = false
     }
 
-    private func stopAfterRecorderFailure(_ error: Error) async {
-        guard isRecording, let note = activeNote else { return }
+    private func stopAfterRecorderFailure(_ error: Error, noteID: UUID) async {
+        guard operation == .recording, let note = activeNote, note.id == noteID else { return }
+        operation = .finishing
+        defer { operation = .idle }
         finishRecordingState()
         note.status = .failed
         note.duration = Date().timeIntervalSince(startedAt ?? Date())
         try? modelContext.save()
-        await recorder.finishRecording()
+        try? await recorder.finishRecording()
         fail(error)
     }
 

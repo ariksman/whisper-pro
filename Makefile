@@ -43,19 +43,12 @@ dev: build run
 # test host loads whisper.framework with a different Team ID and dies at launch.
 # UI tests are skipped, they drive a second copy of the app and fail whenever
 # your own Whisper Pro is already running.
+TEST_DERIVED_DATA ?= $(CURDIR)/.local-test-build
+TEST_OPTIONS ?=
+XCODEBUILD_FLAGS ?=
+
 test: check setup
-	xcodebuild test -project "Whisper Pro.xcodeproj" -scheme "Whisper Pro" \
-		-configuration Debug -destination 'platform=macOS' \
-		-skip-testing:WhisperProUITests \
-		-derivedDataPath "$(CURDIR)/.local-test-build" \
-		CODE_SIGN_IDENTITY="-" \
-		CODE_SIGN_STYLE=Manual \
-		CODE_SIGNING_REQUIRED=NO \
-		CODE_SIGNING_ALLOWED=YES \
-		DEVELOPMENT_TEAM="" \
-		PROVISIONING_PROFILE_SPECIFIER="" \
-		ENABLE_TESTABILITY=YES \
-		CODE_SIGN_ENTITLEMENTS="$(CURDIR)/Whisper Pro/WhisperPro.local.entitlements"
+	python3 scripts/test-headless.py --derived-data "$(TEST_DERIVED_DATA)" $(TEST_OPTIONS)
 
 # Prerequisites
 check:
@@ -95,6 +88,7 @@ local: check setup
 	@echo "Building Whisper Pro for local use (no Apple Developer certificate required)..."
 	@rm -rf "$(LOCAL_DERIVED_DATA)"
 	xcodebuild -project "Whisper Pro.xcodeproj" -scheme "Whisper Pro" -configuration Debug \
+		-jobs 2 $(XCODEBUILD_FLAGS) \
 		-derivedDataPath "$(LOCAL_DERIVED_DATA)" \
 		-xcconfig LocalBuild.xcconfig \
 		CODE_SIGN_IDENTITY="-" \

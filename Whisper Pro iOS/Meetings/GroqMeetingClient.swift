@@ -1,6 +1,6 @@
 import Foundation
 
-struct GroqMeetingClient {
+struct GroqMeetingClient: IOSMeetingClient {
     static let summaryModelDefaultsKey = "MeetingSummaryModelIOS"
     static let transcriptionModelDefaultsKey = "MeetingTranscriptionModelIOS"
     static let defaultSummaryModel = "openai/gpt-oss-120b"

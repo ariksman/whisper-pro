@@ -5,6 +5,19 @@ import SwiftData
 
 @MainActor
 struct AIEnhancementSeedingTests {
+    /// AIService's default cloud-provider init reads the login Keychain even
+    /// with an isolated HOME. Seed the no-key provider before construction;
+    /// init does not run selectedProvider.didSet or any Ollama network refresh.
+    private func makeOfflineAIService() -> AIService {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "selectedAIProvider")
+        defer {
+            if let saved { defaults.set(saved, forKey: "selectedAIProvider") }
+            else { defaults.removeObject(forKey: "selectedAIProvider") }
+        }
+        defaults.set(AIProvider.ollama.rawValue, forKey: "selectedAIProvider")
+        return AIService()
+    }
 
     /// Regression test: on a real installed app, UserDefaults has no "customPrompts" key
     /// (zero prompts ever saved). Turning the AI Enhancement toggle on used to silently
@@ -44,7 +57,7 @@ struct AIEnhancementSeedingTests {
             for: Schema([Transcription.self]),
             configurations: ModelConfiguration(isStoredInMemoryOnly: true)
         )
-        let enhancementService = AIEnhancementService(modelContext: container.mainContext)
+        let enhancementService = AIEnhancementService(aiService: makeOfflineAIService(), modelContext: container.mainContext)
 
         #expect(!enhancementService.allPrompts.isEmpty)
 
@@ -80,7 +93,7 @@ struct AIEnhancementSeedingTests {
     /// in the Keychain: a previous version wrote a fake key there and could leave it
     /// behind, clobbering the user's actual key.
     @Test func groqEnhancementModelFallsBackToProviderDefaultNotFirstAvailableModel() async throws {
-        let aiService = AIService()
+        let aiService = makeOfflineAIService()
 
         let modelName = ModeRuntimeResolver.resolvedEnhancementModelName(
             provider: .groq,
